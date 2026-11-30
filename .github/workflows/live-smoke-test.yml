@@ -157,8 +157,23 @@ jobs:
               require("XAU/USD" in html and "goldNewsEvents" in html, "Panel is missing the gold/news UI")
           with urllib.request.urlopen(panel + "/service-worker.js", timeout=35) as response:
               worker = response.read().decode("utf-8", "replace")
-              require("global-signal-scanner-shell-v30" in worker, "PWA cache version v29 is not deployed")
-          print("PANEL: HTTP 200; XAU/USD and news UI present; PWA cache v30 present")
+              require("global-signal-scanner-shell-v31" in worker, "PWA cache v31 is not deployed")
+          require("M15 · señal final" in html, "Panel does not identify M15 as the final signal timeframe")
+              require("YA TOMÉ LA ENTRADA" not in html, "Obsolete manual entry tracking button is still present")
+              require("calibrationStats" not in html and "gedeonEarlyWarning" not in html,
+                      "Obsolete manual calibration/duplicate early-warning module is still present")
+          bridge = get_json(api + "/api/mt5/status")
+          require(bridge.get("signals_activated") is False and bridge.get("orders_sent") is False,
+                  "Vantage bridge must remain shadow-only")
+          print("VANTAGE_BRIDGE:", json.dumps({
+              "configured": bridge.get("configured"),
+              "tick_received": bridge.get("tick_received"),
+              "tick_fresh": bridge.get("tick_fresh"),
+              "status": bridge.get("status"),
+              "signals_activated": bridge.get("signals_activated"),
+              "orders_sent": bridge.get("orders_sent"),
+          }))
+          print("PANEL: HTTP 200; M15-only final signal; obsolete modules absent; PWA cache v31 present")
 
           try:
               push = get_json(api + "/api/push/public-key", attempts=2, delay=2)

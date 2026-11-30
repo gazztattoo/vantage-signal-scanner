@@ -170,9 +170,9 @@ jobs:
           require("XAU/USD" in html and "goldNewsEvents" in html, "Panel is missing the gold/news UI")
           require("global-signal-scanner-shell-v32" in worker, "PWA cache v32 is not deployed")
           require("M15 · señal final" in html, "Panel does not identify M15 as the final signal timeframe")
-require('<select id="interval" aria-label="Seleccionar temporalidad">' in html and '<option value="5min">M5 · consulta</option>' in html and '<option value="30min">M30 · manual</option>' in html, "Timeframe selector options are missing")
-require('id="interval" disabled' not in html, "Timeframe selector must remain enabled")
-require("Gedeon TEST navigation guard" not in html, "Duplicate navigation guard must not block original panel views")
+          require('<select id="interval" aria-label="Seleccionar temporalidad">' in html and '<option value="5min">M5 · consulta</option>' in html and '<option value="30min">M30 · manual</option>' in html, "Timeframe selector options are missing")
+          require('id="interval" disabled' not in html, "Timeframe selector must remain enabled")
+          require("Gedeon TEST navigation guard" not in html, "Duplicate navigation guard must not block original panel views")
           require("YA TOMÉ LA ENTRADA" not in html, "Obsolete manual entry tracking button is still present")
           require("calibrationStats" not in html and "gedeonEarlyWarning" not in html,
                   "Obsolete manual calibration/duplicate early-warning module is still present")

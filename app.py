@@ -883,6 +883,45 @@ def ingest_mt5_candles():
 MT5_LIVE_TICK = {}
 MT5_LIVE_TICK_LOCK = __import__("threading").Lock()
 
+@app.route("/api/mt5/status", methods=["GET"])
+def mt5_bridge_status():
+    """Expose connection state only; never returns quote values or credentials."""
+    if DATA_MODE != "biquote":
+        return jsonify({
+            "configured": bool(MT5_INGEST_TOKEN),
+            "tick_received": False,
+            "tick_fresh": False,
+            "status": "DISCONNECTED",
+            "reason": "El puente está limitado al servicio TEST con BiQuote.",
+            "reference_only": True,
+            "signals_activated": False,
+            "orders_sent": False,
+        })
+    with MT5_LIVE_TICK_LOCK:
+        row = dict(MT5_LIVE_TICK)
+    age = None
+    if row.get("received_at"):
+        try:
+            age = (
+                datetime.now(timezone.utc)
+                - datetime.fromisoformat(row["received_at"]).astimezone(timezone.utc)
+            ).total_seconds()
+        except (TypeError, ValueError):
+            age = None
+    fresh = age is not None and 0 <= age <= 15
+    return jsonify({
+        "configured": bool(MT5_INGEST_TOKEN),
+        "tick_received": bool(row),
+        "tick_fresh": fresh,
+        "tick_age_seconds": round(age, 1) if age is not None else None,
+        "status": "CONNECTED" if fresh else "DISCONNECTED",
+        "reason": "Tick Vantage reciente recibido." if fresh else "No hay un tick Vantage reciente.",
+        "reference_only": True,
+        "signals_activated": False,
+        "orders_sent": False,
+    })
+
+
 @app.route("/api/mt5/tick", methods=["POST", "GET"])
 def mt5_live_tick():
     # This route exists only on the dedicated TEST branch/service. Permit both

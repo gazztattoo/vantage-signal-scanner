@@ -944,14 +944,7 @@ function render(m,d,err,marketClosed=false){
     `;
   }
 
-  // M15 technical bias is research-only until Vantage data is integrated.
-  const bias=d.primary_bias==="BULL"?"ALCISTA":d.primary_bias==="BEAR"?"BAJISTA":d.primary_bias==="NEUTRAL"?"LATERAL":"SIN DATOS";
-  const detail=d.data_mode==="biquote"?"BiQuote aporta únicamente contexto. El motor todavía no utiliza velas Vantage ni ha validado la paridad de precios.":"No hay una fuente de mercado operativa conectada. El escáner permanece bloqueado.";
-  return `
-    <article class="card"><div class="cardhead"><div class="instrument-id">${instrumentIdentity(m)}<div class="instrument-copy"><div class="symbol">${m.symbol}</div><div class="market">M15 · única temporalidad de señal</div></div></div><span class="pill">ESPERAR</span></div>
-      <div class="priceLabel">SESGO TÉCNICO DE REFERENCIA</div><div class="price">${bias}</div><p class="reason">${esc(detail)}</p>
-      <div class="foot">No se muestran COMPRA, VENTA, entrada, SL ni TP hasta integrar el feed Vantage MT5. M5 y M30 son contexto, no señales independientes.</div></article>
-  `;
+  // Las señales se calculan con velas reales BiQuote; los niveles son referencias y no precios de ejecución Vantage.
   const raw=String(
     first(d,["signal","action","recommendation","side"])||"ESPERAR"
   ).toUpperCase();

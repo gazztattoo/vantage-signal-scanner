@@ -666,7 +666,7 @@ select,button{border-radius:9px}
 
 <section class="live-feed" id="biquoteLiveFeed" aria-label="Cotizaciones BiQuote en tiempo real">
   <div class="live-feed-head">
-    <div class="live-feed-title">ORO EN VIVO <span style="color:var(--muted);font-weight:600">· XAU/USD</span></div>
+    <div class="live-feed-title">BIQUOTE · REFERENCIA EN VIVO <span style="color:var(--muted);font-weight:600">· XAU/USD</span></div>
     <div class="live-feed-status"><span class="live-feed-dot" id="bqLiveDot"></span><span id="bqLiveStatus">Conectando…</span></div>
   </div>
   <div class="live-feed-grid">
@@ -713,21 +713,19 @@ select,button{border-radius:9px}
 <section class="desk-strip" aria-label="Plan operativo de Gedeón">
   <div class="desk-strip-title"><span class="desk-live-indicator"></span> GEDEÓN 2.0 <span class="desk-strip-muted">· GOLD TRADING DESK</span></div>
   <div class="desk-timeframes" aria-label="Estado dinámico de temporalidades">
-    <span class="desk-tf neutral" id="deskM5"><b>M5</b> EJECUCIÓN<small>ESPERANDO</small></span>
-    <span class="desk-tf neutral" id="deskM15"><b>M15</b> ESTRUCTURA<small>ESPERANDO</small></span>
+    <span class="desk-tf neutral" id="deskM5"><b>M5</b> CONFIRMACIÓN<small>PENDIENTE</small></span>
+    <span class="desk-tf neutral" id="deskM15"><b>M15</b> SEÑAL FINAL<small>ESPERANDO</small></span>
     <span class="desk-tf neutral" id="deskM30"><b>M30</b> CONTEXTO<small>ESPERANDO</small></span>
   </div>
 </section>
 
 <section class="toolbar">
-  <label for="interval">Temporalidad</label>
-  <select id="interval">
-    <option value="5min">M5 · consulta</option>
-    <option value="15min">M15 · consulta</option>
-    <option value="30min">M30 · manual</option>
+  <label for="interval">Temporalidad de señal</label>
+  <select id="interval" disabled aria-label="Temporalidad fija M15">
+    <option value="15min" selected>M15 · señal final</option>
   </select>
   <button id="refresh">↻ Actualizar análisis</button>
-  <span class="hint" id="updated">Producción pausada: M5/M15 disponibles bajo consulta. M30 solo al solicitarlo.</span>
+  <span class="hint" id="updated">M15 es la única temporalidad de señal. M5 y M30 quedan como contexto interno.</span>
 </section>
 
 
@@ -1040,30 +1038,14 @@ function render(m,d,err,marketClosed=false){
     `;
   }
 
-  // Fail closed in the UI too: never render BUY/SELL unless the API
-  // explicitly identifies fresh, real BiQuote market data.
-  if(d.data_mode!=="biquote" || d.provider!=="biquote" ||
-     d.execution_price!==false || d.signals_activated!==false){
-    return `
-      <article class="card">
-        <div class="cardhead">
-          <div class="instrument-id">
-            ${instrumentIdentity(m)}
-            <div class="instrument-copy">
-              <div class="symbol">${m.symbol}</div>
-              <div class="market">${m.category} · ${esc(d.interval||document.getElementById("interval").value)}</div>
-            </div>
-          </div>
-          <span class="pill">ESPERAR</span>
-        </div>
-        <div class="priceLabel">SIN SEÑAL OPERATIVA</div>
-        <div class="price">ESPERAR</div>
-        <p class="reason">BiQuote real y verificable no está habilitado. Se han bloqueado las señales y los niveles de entrada.</p>
-        <div class="foot">No se utilizan datos simulados ni se generan órdenes.</div>
-      </article>
-    `;
-  }
-
+  // M15 technical bias is research-only until Vantage data is integrated.
+  const bias=d.primary_bias==="BULL"?"ALCISTA":d.primary_bias==="BEAR"?"BAJISTA":d.primary_bias==="NEUTRAL"?"LATERAL":"SIN DATOS";
+  const detail=d.data_mode==="biquote"?"BiQuote aporta únicamente contexto. El motor todavía no utiliza velas Vantage ni ha validado la paridad de precios.":"No hay una fuente de mercado operativa conectada. El escáner permanece bloqueado.";
+  return `
+    <article class="card"><div class="cardhead"><div class="instrument-id">${instrumentIdentity(m)}<div class="instrument-copy"><div class="symbol">${m.symbol}</div><div class="market">M15 · única temporalidad de señal</div></div></div><span class="pill">ESPERAR</span></div>
+      <div class="priceLabel">SESGO TÉCNICO DE REFERENCIA</div><div class="price">${bias}</div><p class="reason">${esc(detail)}</p>
+      <div class="foot">No se muestran COMPRA, VENTA, entrada, SL ni TP hasta integrar el feed Vantage MT5. M5 y M30 son contexto, no señales independientes.</div></article>
+  `;
   const raw=String(
     first(d,["signal","action","recommendation","side"])||"ESPERAR"
   ).toUpperCase();
@@ -1140,14 +1122,6 @@ function render(m,d,err,marketClosed=false){
 
       </div>
 
-      ${confirmed && d.data_mode==="biquote" ? `
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-        <button type="button" data-track-entry="1" data-side="${side==="BUY"?"COMPRA":"VENTA"}"
-          data-entry="${esc(String(entry))}" data-sl="${esc(String(sl))}" data-tp="${esc(String(tp))}"
-          data-timeframe="${esc(String(d.interval||document.getElementById("interval").value))}"
-          data-candle="${esc(String(d.candle_time||""))}"
-          style="padding:9px 11px;font-size:11px;border-radius:9px">YA TOMÉ LA ENTRADA</button>
-      </div>` : ""}
       <div class="foot">
         ${preparing?"PLAN PREVIO: entrada stop provisional; esperar ruptura y nueva validación. ":""}
         Niveles calculados con velas cerradas BiQuote. Son referencias de análisis, no precios Vantage ni órdenes enviadas. Verifica el precio en MT5 antes de operar.
@@ -1214,94 +1188,6 @@ cards.addEventListener("click",async event=>{
 });
 
 
-cards.addEventListener("click",async event=>{
-  const trackButton=event.target.closest("[data-track-entry]");
-  if(!trackButton)return;
-  const original=trackButton.textContent;
-  trackButton.disabled=true;trackButton.textContent="Registrando…";
-  try{
-    const registration=await navigator.serviceWorker.ready;
-    const subscription=await registration.pushManager.getSubscription();
-    if(!subscription)throw new Error("Primero activa las notificaciones en este dispositivo.");
-    const response=await fetch(API_BASE+"/api/trades/start",{
-      method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({
-        endpoint:subscription.endpoint,symbol:"XAU/USD",
-        timeframe:trackButton.dataset.timeframe,side:trackButton.dataset.side,
-        entry_price:trackButton.dataset.entry,stop_loss:trackButton.dataset.sl,
-        take_profit:trackButton.dataset.tp,candle_time:trackButton.dataset.candle
-      })
-    });
-    const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(data.error||"No se pudo registrar el seguimiento.");
-    trackButton.textContent="OPERACIÓN EN SEGUIMIENTO";
-    trackButton.style.background="#183d2a";trackButton.style.color="#58f29a";
-    trackButton.disabled=true;
-    updateManualTradeStatus();
-    alert("Operación registrada en TEST. Gedeón vigilará velas cerradas y solo avisará ante un giro fuerte confirmado. No abrirá ni cerrará operaciones.");
-  }catch(error){
-    trackButton.disabled=false;trackButton.textContent=original;
-    alert(error.message||"No se pudo registrar la operación.");
-  }
-});
-
-
-async function updateManualTradeStatus(){
-  let node=document.getElementById("tradeTrackingStatus");
-  if(!node){cards.insertAdjacentHTML("afterbegin",'<div id="tradeTrackingStatus" style="margin-bottom:10px;font-size:11px;color:var(--muted)"></div>');node=document.getElementById("tradeTrackingStatus");}
-  if(!node)return;
-  try{
-    const registration=await navigator.serviceWorker.ready;
-    const subscription=await registration.pushManager.getSubscription();
-    if(!subscription){node.textContent="Seguimiento manual disponible al activar las notificaciones.";return;}
-    const params=new URLSearchParams({endpoint:subscription.endpoint});
-    const response=await fetch(API_BASE+"/api/trades/active?"+params,{cache:"no-store"});
-    const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(data.error||"No se pudo consultar el seguimiento.");
-    const trade=data.active_trade;
-    const trackButtons=[...cards.querySelectorAll("[data-track-entry]")];
-    if(!trade){
-      node.textContent="Sin operación manual en seguimiento.";
-      trackButtons.forEach(button=>{
-        button.disabled=false;button.textContent="YA TOMÉ LA ENTRADA";
-        button.style.background="";button.style.color="";
-      });
-      return;
-    }
-    // The server record is authoritative. Restore the button after navigation,
-    // refresh, card re-render, or reopening the panel.
-    trackButtons.forEach(button=>{
-      button.disabled=true;
-      button.textContent="OPERACIÓN EN SEGUIMIENTO";
-      button.style.background="#183d2a";button.style.color="#58f29a";
-    });
-    const side=trade.side==="COMPRA"?"COMPRA":"VENTA";
-    node.innerHTML='<div style="padding:10px;border:1px solid #28543a;border-radius:9px;background:#0a1b11;color:#58f29a">'+
-      '<strong>OPERACIÓN EN SEGUIMIENTO · '+side+' · '+(trade.timeframe==="15min"?"M15":"M5")+'</strong>'+
-      '<div style="margin-top:4px;color:#a8c5b1">Gedeón vigila velas cerradas. Si confirma un giro fuerte, enviará una alerta; no cerrará la operación.</div>'+
-      '<button type="button" data-stop-tracking="'+trade.id+'" style="margin-top:8px;padding:7px 9px;font-size:10px;background:#24352b;border-color:#45634e;color:#edf7ef">YA CERRÉ LA OPERACIÓN</button></div>';
-  }catch(error){node.textContent="Estado del seguimiento no disponible: "+(error.message||"error");}
-}
-// Recover the persisted server-side state as soon as the panel loads.
-updateManualTradeStatus();
-cards.addEventListener("click",async event=>{
-  const stopButton=event.target.closest("[data-stop-tracking]");
-  if(!stopButton)return;
-  if(!confirm("¿Ya cerraste manualmente esta operación en MT5? Esto detendrá las alertas de seguimiento."))return;
-  stopButton.disabled=true;stopButton.textContent="Deteniendo…";
-  try{
-    const registration=await navigator.serviceWorker.ready;
-    const subscription=await registration.pushManager.getSubscription();
-    if(!subscription)throw new Error("No se encontró la suscripción de este dispositivo.");
-    const response=await fetch(API_BASE+"/api/trades/close",{
-      method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({endpoint:subscription.endpoint,trade_id:stopButton.dataset.stopTracking})
-    });
-    const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(data.error||"No se pudo detener el seguimiento.");
-    updateManualTradeStatus();
-  }catch(error){stopButton.disabled=false;stopButton.textContent="YA CERRÉ LA OPERACIÓN";alert(error.message||"Error al detener el seguimiento.");}
-});
 
 async function load(m){
   const p=new URLSearchParams({
@@ -1423,41 +1309,12 @@ function updateOverview(results){
 }
 
 function updateDeskTimeframes(data){
-  const ids={ "5min":"deskM5", "15min":"deskM15", "30min":"deskM30" };
-  const selected=data && data.interval;
-  const mtf=data && data.mtf && typeof data.mtf==="object" ? data.mtf : {};
-  const biasLabel=bias=>{
-    if(bias==="BULL")return {text:"ALCISTA",cls:"bull"};
-    if(bias==="BEAR")return {text:"BAJISTA",cls:"bear"};
-    if(bias==="NEUTRAL")return {text:"LATERAL",cls:"neutral"};
-    return {text:"SIN DATOS",cls:"neutral"};
-  };
-  const states={
-    "5min":selected==="5min"
-      ?biasLabel(data.primary_bias)
-      :{text:"NO EVALUADO",cls:"neutral"},
-    "15min":selected==="5min"
-      ?biasLabel(mtf.bias_1)
-      :selected==="15min"
-        ?biasLabel(data.primary_bias)
-        :{text:"NO EVALUADO",cls:"neutral"},
-    "30min":selected==="5min"
-      ?biasLabel(mtf.bias_2)
-      :selected==="15min"
-        ?biasLabel(mtf.bias_1)
-        :selected==="30min"
-          ?biasLabel(data.primary_bias)
-          :{text:"NO EVALUADO",cls:"neutral"}
-  };
-  Object.entries(ids).forEach(([tf,id])=>{
-    const node=document.getElementById(id);
-    if(!node)return;
-    const state=states[tf];
-    node.classList.remove("bull","bear","neutral");
-    node.classList.add(state.cls);
-    const small=node.querySelector("small");
-    if(small)small.textContent=state.text;
-  });
+  const ids={"5min":"deskM5","15min":"deskM15","30min":"deskM30"};
+  const selected=data&&data.interval;
+  const bias=data&&data.primary_bias;
+  const label=value=>value==="BULL"?{text:"ALCISTA",cls:"bull"}:value==="BEAR"?{text:"BAJISTA",cls:"bear"}:value==="NEUTRAL"?{text:"LATERAL",cls:"neutral"}:{text:"SIN DATOS",cls:"neutral"};
+  const states={"5min":{text:"CONTEXTO",cls:"neutral"},"15min":selected==="15min"?label(bias):{text:"SIN DATOS",cls:"neutral"},"30min":{text:"CONTEXTO",cls:"neutral"}};
+  Object.entries(ids).forEach(([tf,id])=>{const node=document.getElementById(id);if(!node)return;const state=states[tf];node.classList.remove("bull","bear","neutral");node.classList.add(state.cls);const small=node.querySelector("small");if(small)small.textContent=state.text;});
 }
 
 async function checkServerHealth(){
@@ -1467,7 +1324,14 @@ async function checkServerHealth(){
     const response=await fetch(API_BASE+"/api/health",{method:"GET",cache:"no-store",signal:controller.signal});
     const data=await response.json().catch(()=>({}));
     if(!response.ok||data.status!=="ok")throw new Error("Health check no disponible");
-    statusEl.textContent="Servidor conectado";
+    let bridgeText="Vantage MT5 desconectado";
+    try{
+      const bridgeResponse=await fetch(API_BASE+"/api/mt5/status",{cache:"no-store"});
+      const bridgeData=await bridgeResponse.json().catch(()=>({}));
+      if(bridgeResponse.ok&&bridgeData.tick_fresh===true)bridgeText="Vantage MT5 conectado";
+      else if(bridgeResponse.ok&&bridgeData.configured!==true)bridgeText="puente Vantage sin configurar";
+    }catch(_){bridgeText="Vantage MT5 no verificado";}
+    statusEl.textContent="Servidor conectado · "+bridgeText;
     dot.style.background="var(--green)";
     return true;
   }catch(error){
@@ -1500,10 +1364,10 @@ async function update(){
     const data=await response.json().catch(()=>({}));
     if(!response.ok||data.error)throw new Error(data.error||("Error HTTP "+response.status));
     cards.innerHTML=render(markets[0],data,null,false);
-    updateManualTradeStatus();
+    
     updateDeskTimeframes(data);
     updateOverview([{m:markets[0],d:data}]);
-    updated.textContent=(data.data_mode==="biquote"?"BiQuote · última vela cerrada · ":"Datos reales no habilitados · ")+new Date().toLocaleTimeString("es-ES");
+    updated.textContent=(data.data_mode==="biquote"?"M15 · BiQuote de referencia · ":"M15 · Datos reales no habilitados · ")+new Date().toLocaleTimeString("es-ES");
   }catch(error){
     const message=error.name==="AbortError"
       ?"Tiempo de espera agotado: la API TEST no respondió en 25 segundos."
@@ -1529,7 +1393,7 @@ function switchView(name){
   if(name==="performance")loadPerformance();
   if(name==="analysis"){}
   if(name==="lab")loadLabStatus();
-  if(name==="scanner")updateManualTradeStatus();
+  if(name==="scanner")
 }
 viewButtons.forEach(button=>button.addEventListener("click",()=>switchView(button.dataset.view)));
 const notificationParams=new URLSearchParams(window.location.search);
@@ -1586,8 +1450,6 @@ const notificationSnapshot=(()=>{
       </div>
       <div class="foot">Vela de señal: ${esc(stamp)} · BiQuote referencia solamente · No es precio de ejecución Vantage.</div>
     </article>`;
-  const early=document.getElementById("gedeonEarlyWarning");
-  if(early)early.style.display="none";
   updated.textContent="Notificación recibida · detalle congelado para evitar discrepancias con el análisis actual.";
   return {active:true,stage,side};
 })();
@@ -1735,8 +1597,6 @@ const scannerInterval=document.getElementById("interval");
 button.addEventListener("click",()=>{
   if(notificationSnapshot.active){
     notificationSnapshot.active=false;
-    const early=document.getElementById("gedeonEarlyWarning");
-    if(early)early.style.display="";
     updated.textContent="Consultando estado actual del mercado…";
   }
   update();
@@ -1756,8 +1616,6 @@ document.addEventListener("visibilitychange",()=>{
 scannerInterval.addEventListener("change",()=>{
   if(notificationSnapshot.active){
     notificationSnapshot.active=false;
-    const early=document.getElementById("gedeonEarlyWarning");
-    if(early)early.style.display="";
   }
   if(scannerInterval.value==="30min"){
     updated.textContent="M30 manual · pulsa Actualizar análisis para consultar.";
@@ -1978,99 +1836,6 @@ if ("serviceWorker" in navigator) {
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});
 })();
 
-/* Conservative manual Vantage/BiQuote calibration: local samples only, shadow mode. */
-(()=>{
-  const bidInput=document.getElementById("vantageBidInput"),askInput=document.getElementById("vantageAskInput");
-  const save=document.getElementById("saveVantageSample"),clear=document.getElementById("clearVantageSamples");
-  const message=document.getElementById("calibrationMessage"),stats=document.getElementById("calibrationStats");
-  if(!bidInput||!askInput||!save||!clear||!message||!stats)return;
-  const KEY="gss_vantage_biquote_calibration_v1";
-  const parse=value=>Number(String(value).trim().replace(/\s/g,"").replace(",","."));
-  const median=values=>{const a=[...values].sort((x,y)=>x-y),m=Math.floor(a.length/2);return a.length%2?a[m]:(a[m-1]+a[m])/2;};
-  const fmt=value=>Number(value).toFixed(3);
-  const read=()=>{try{const v=JSON.parse(localStorage.getItem(KEY)||"[]");return Array.isArray(v)?v.filter(x=>Number.isFinite(x.delta)&&Number.isFinite(x.at)):[];}catch{return[];}};
-  const write=rows=>localStorage.setItem(KEY,JSON.stringify(rows.slice(-50)));
-  function render(){
-    const rows=read().filter(x=>Date.now()-x.at<86400000);write(rows);
-    if(!rows.length){stats.textContent="Muestras: 0/10 · Corrección todavía no calculable.";return;}
-    const deltas=rows.map(x=>x.delta),spreads=rows.map(x=>x.spreadDelta),offset=median(deltas),mad=median(deltas.map(x=>Math.abs(x-offset)));
-    const span=(Math.max(...rows.map(x=>x.at))-Math.min(...rows.map(x=>x.at)))/60000;
-    stats.textContent="Muestras: "+rows.length+"/10 · Mediana Vantage−BiQuote: "+fmt(offset)+" USD · MAD: "+fmt(mad)+" USD · Diferencia de spread mediana: "+fmt(median(spreads))+" USD · Ventana: "+span.toFixed(1)+" min.";
-    message.textContent=rows.length>=10&&span>=5&&mad<=0.05
-      ?"OFFSET OBSERVADO ESTABLE. Sigue en modo sombra: no se aplica a niveles ni habilita operaciones."
-      :rows.length<10?"Faltan "+(10-rows.length)+" muestras en distintos momentos."
-      :span<5?"Las muestras deben cubrir al menos 5 minutos."
-      :"La diferencia varía demasiado (MAD > 0,05 USD). No se recomienda corregir niveles.";
-  }
-  save.addEventListener("click",()=>{
-    const bid=parse(bidInput.value),ask=parse(askInput.value),q=window.__biquoteLatest;
-    if(!Number.isFinite(bid)||!Number.isFinite(ask)||bid<=0||ask<bid){message.textContent="Bid/Ask Vantage no válidos. Revisa los valores.";return;}
-    if(!q||Date.now()-q.receivedAt>15000||Date.now()-new Date(q.timestamp).getTime()>15000){message.textContent="BiQuote no está suficientemente fresco. Espera al siguiente tick y guarda la muestra.";return;}
-    const mid=(bid+ask)/2,row={at:Date.now(),biquoteAt:q.timestamp,biquoteBid:q.bid,biquoteAsk:q.ask,vantageBid:bid,vantageAsk:ask,delta:mid-q.mid,spreadDelta:(ask-bid)-(q.ask-q.bid)};
-    const rows=read();rows.push(row);write(rows);bidInput.value="";askInput.value="";
-    message.textContent="Comparación guardada. Diferencia de esta muestra: "+fmt(row.delta)+" USD.";render();
-  });
-  clear.addEventListener("click",()=>{if(confirm("¿Borrar las comparaciones guardadas en este dispositivo?")){localStorage.removeItem(KEY);message.textContent="Muestras borradas.";render();}});
-  render();
-})();
-
-/* Gedeón 2.0 · BiQuote early-warning lane (TEST / shadow only). */
-(()=>{
-  const cards=document.getElementById("cards");
-  const interval=document.getElementById("interval");
-  if(!cards||!interval)return;
-  const panel=document.createElement("section");
-  panel.id="gedeonEarlyWarning";
-  panel.style.cssText="margin:14px 0;padding:16px;border:1px solid #31533e;border-radius:14px;background:#0b1510;color:#eef5ef";
-  panel.innerHTML='<div style="font-size:10px;letter-spacing:1px;color:#9eb6a4">GEDEÓN 2.0 · ANTICIPACIÓN BIQUOTE · TEST</div><div id="g2Stage" style="font-size:19px;font-weight:800;margin:8px 0">CONSULTANDO ESTRUCTURA…</div><div id="g2Reason" style="font-size:13px;line-height:1.5;color:#c5d2c8">Análisis de velas cerradas; solo modo sombra.</div><div id="g2Meta" style="font-size:11px;color:#9eb6a4;margin-top:9px">XAU/USD · M5/M15 · sin órdenes</div><div style="font-size:10px;color:#e0b878;margin-top:10px">BiQuote es referencia, no cotización ejecutable de Vantage. Confirma siempre el precio y spread en MT5.</div>';
-  cards.parentNode.insertBefore(panel,cards);
-  if(typeof notificationSnapshot!=="undefined"&&notificationSnapshot.active)panel.style.display="none";
-  const stage=panel.querySelector("#g2Stage"),reason=panel.querySelector("#g2Reason"),meta=panel.querySelector("#g2Meta");
-  let busy=false,lastKey="";
-  const labelBias=v=>v==="BULL"?"ALCISTA":v==="BEAR"?"BAJISTA":"NEUTRAL";
-  async function refreshEarly(){
-    if(busy||document.hidden)return;
-    busy=true;
-    try{
-      const tf=interval.value||"5min";
-      const qs=new URLSearchParams({symbol:"XAU/USD",interval:tf});
-      const res=await fetch(window.API_BASE+"/api/research/biquote/analysis?"+qs.toString(),{cache:"no-store",headers:{Accept:"application/json"}});
-      const d=await res.json().catch(()=>({}));
-      if(!res.ok||d.research_only!==true)throw new Error(d.error||"Análisis BiQuote no disponible");
-      // Research output is never presented as a directional signal.
-      const headline="ESPERAR · INVESTIGACIÓN NO OPERATIVA";
-      stage.textContent=headline;
-      reason.textContent=(d.reason||"Sin confirmación estructural.")+" Módulo BiQuote de investigación: no crea prealertas, no valida entradas y no envía notificaciones.";
-      meta.textContent="XAU/USD · "+tf.toUpperCase()+" · Confluencia "+(d.score??"—")+"/"+(d.score_max??7)+" · Sesgo "+labelBias(d.primary_bias)+" · BiQuote · NO OPERATIVO";
-      stage.style.color="#e9c77e";
-      lastKey=headline+"|"+reason.textContent;
-    }catch(e){
-      stage.textContent="ESPERAR · DATOS NO VALIDADOS";
-      reason.textContent=e.message||"No se pudo consultar el análisis BiQuote.";
-      meta.textContent="XAU/USD · TEST · No se generan entradas sin datos válidos.";
-      stage.style.color="#e9c77e";
-    }finally{busy=false;}
-  }
-  window.__refreshGedeonEarly=refreshEarly;
-  function showManualM30(){
-    stage.textContent="M30 MANUAL · ESPERANDO CONSULTA";
-    reason.textContent="Pulsa «Actualizar análisis» para consultar M30. No se actualizará automáticamente.";
-    meta.textContent="XAU/USD · M30 · Consulta manual · Solo referencia BiQuote";
-    stage.style.color="#e9c77e";
-  }
-  if(interval.value==="30min") showManualM30();
-  else refreshEarly();
-  interval.addEventListener("change",()=>{
-    if(interval.value==="30min") showManualM30();
-    else refreshEarly();
-  });
-  setInterval(()=>{
-    if(!document.hidden&&interval.value!=="30min") refreshEarly();
-  },60000);
-  document.addEventListener("visibilitychange",()=>{
-    if(!document.hidden&&interval.value!=="30min") refreshEarly();
-  });
-})();
 
 </script>
 

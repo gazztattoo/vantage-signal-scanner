@@ -79,9 +79,50 @@ jobs:
           print("QUOTE:", json.dumps({
               "provider": quote.get("provider"),
               "symbol": quote.get("symbol"),
+              "bid": quote.get("bid"),
+              "ask": quote.get("ask"),
+              "spread": quote.get("spread"),
               "quote_age_seconds": quote.get("quote_age_seconds"),
               "price_basis": quote.get("price_basis"),
           }))
+
+          # Read-only provider diagnostics. Stale/unavailable data is reported,
+          # never promoted to an operational signal or execution price.
+          try:
+              diag = get_json(api + "/api/diagnostics/dukascopy", attempts=2, delay=2)
+              tick = diag.get("tick") or {}
+              candles = diag.get("candles") or {}
+              print("DUKASCOPY_DIAG:", json.dumps({
+                  "verdict": diag.get("verdict"),
+                  "data_verified": diag.get("data_verified"),
+                  "tick_count": tick.get("count"),
+                  "tick_age_seconds": tick.get("age_seconds"),
+                  "tick_fresh": tick.get("fresh"),
+                  "m5_fresh": (candles.get("m5") or {}).get("fresh"),
+                  "m5_age_seconds": (candles.get("m5") or {}).get("last_closed_age_seconds"),
+                  "m15_fresh": (candles.get("m15") or {}).get("fresh"),
+                  "m15_age_seconds": (candles.get("m15") or {}).get("last_closed_age_seconds"),
+                  "research_only": diag.get("research_only"),
+                  "signals_activated": diag.get("signals_activated"),
+              }))
+          except Exception as exc:
+              print("DUKASCOPY_DIAG_ERROR:", type(exc).__name__, str(exc)[:240])
+
+          try:
+              diag = get_json(api + "/api/diagnostics/biquote-signalr?timeout=10", attempts=1, delay=0)
+              tick = diag.get("tick") or {}
+              state = diag.get("subscription_state") or {}
+              print("BIQUOTE_SIGNALR_DIAG:", json.dumps({
+                  "verdict": diag.get("verdict"),
+                  "connected": diag.get("connected"),
+                  "tick_age_seconds": tick.get("age_seconds"),
+                  "tick_fresh": diag.get("tick_fresh"),
+                  "subscription_state": state.get("state"),
+                  "candle_count": diag.get("candle_count"),
+                  "signals_activated": diag.get("signals_activated"),
+              }))
+          except Exception as exc:
+              print("BIQUOTE_SIGNALR_DIAG_ERROR:", type(exc).__name__, str(exc)[:240])
 
           for interval in ("5min", "15min", "30min"):
               query = urllib.parse.urlencode({"symbol": "XAU/USD", "interval": interval})
@@ -130,3 +171,4 @@ jobs:
               print(f"PUSH: {devices} saved subscription(s); actual device delivery still needs an on-device confirmation.")
 
           print("LIVE SMOKE CHECKS PASSED")
+PY

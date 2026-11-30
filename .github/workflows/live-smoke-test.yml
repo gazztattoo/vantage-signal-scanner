@@ -54,6 +54,19 @@ jobs:
                       time.sleep(delay)
               raise RuntimeError(f"Static asset failed after retries: {url}: {last}")
 
+          def get_text_until(url, marker, attempts=12, delay=15):
+              last = None
+              for _ in range(attempts):
+                  try:
+                      text = get_text(url, attempts=1, delay=0)
+                      if marker in text:
+                          return text
+                      last = RuntimeError(f"Expected marker not present yet: {marker}")
+                  except Exception as exc:
+                      last = exc
+                  time.sleep(delay)
+              raise RuntimeError(f"Static asset did not reach expected version: {url}: {last}")
+
           def require(condition, message):
               if not condition:
                   raise RuntimeError(message)
@@ -165,8 +178,8 @@ jobs:
               }))
 
           panel_url = panel + "/panel_escaner_vantage.html"
-          html = get_text(panel_url)
-          worker = get_text(panel + "/service-worker.js")
+          html = get_text_until(panel_url, '<select id="interval" aria-label="Seleccionar temporalidad">')
+          worker = get_text_until(panel + "/service-worker.js", "global-signal-scanner-shell-v32")
           require("XAU/USD" in html and "goldNewsEvents" in html, "Panel is missing the gold/news UI")
           require("global-signal-scanner-shell-v32" in worker, "PWA cache v32 is not deployed")
           require("M15 · señal final" in html, "Panel does not identify M15 as the final signal timeframe")

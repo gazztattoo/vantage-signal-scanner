@@ -1,4 +1,4 @@
-const CACHE_NAME = "global-signal-scanner-shell-v31";
+const CACHE_NAME = "global-signal-scanner-shell-v32";
 const SHELL = [
   "./",
   "./panel_escaner_vantage.html",

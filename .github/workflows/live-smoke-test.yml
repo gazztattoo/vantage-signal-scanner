@@ -84,6 +84,7 @@ jobs:
               "push_devices": (lab.get("records") or {}).get("push_devices"),
               "signals_activated": lab.get("signals_activated"),
               "automatic_push_scan_enabled": lab.get("automatic_push_scan_enabled"),
+              "push_alerts_enabled": lab.get("push_alerts_enabled"),
           }))
 
           news = get_json(api + "/api/news/calendar")
@@ -187,8 +188,7 @@ jobs:
           require('id="interval" disabled' not in html, "Timeframe selector must remain enabled")
           require("Gedeon TEST navigation guard" not in html, "Duplicate navigation guard must not block original panel views")
           require("const raw=String(" in html, "Live BiQuote signal renderer is missing")
-          require("No se muestran COMPRA, VENTA, entrada, SL ni TP hasta integrar el feed Vantage MT5" not in html,
-                  "Obsolete Vantage-only signal block is still present")
+          require("const bias=d.primary_bias" not in html, "Obsolete Vantage-only signal block is still present")
           require("YA TOMÉ LA ENTRADA" not in html, "Obsolete manual entry tracking button is still present")
           require("calibrationStats" not in html and "gedeonEarlyWarning" not in html,
                   "Obsolete manual calibration/duplicate early-warning module is still present")

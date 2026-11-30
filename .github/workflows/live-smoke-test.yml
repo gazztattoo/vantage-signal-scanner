@@ -179,13 +179,16 @@ jobs:
 
           panel_url = panel + "/panel_escaner_vantage.html"
           html = get_text_until(panel_url, '<select id="interval" aria-label="Seleccionar temporalidad">')
-          worker = get_text_until(panel + "/service-worker.js", "global-signal-scanner-shell-v32")
+          worker = get_text_until(panel + "/service-worker.js", "global-signal-scanner-shell-v33")
           require("XAU/USD" in html and "goldNewsEvents" in html, "Panel is missing the gold/news UI")
-          require("global-signal-scanner-shell-v32" in worker, "PWA cache v32 is not deployed")
+          require("global-signal-scanner-shell-v33" in worker, "PWA cache v32 is not deployed")
           require("M15 · señal final" in html, "Panel does not identify M15 as the final signal timeframe")
           require('<select id="interval" aria-label="Seleccionar temporalidad">' in html and '<option value="5min">M5 · consulta</option>' in html and '<option value="30min">M30 · manual</option>' in html, "Timeframe selector options are missing")
           require('id="interval" disabled' not in html, "Timeframe selector must remain enabled")
           require("Gedeon TEST navigation guard" not in html, "Duplicate navigation guard must not block original panel views")
+          require("const raw=String(" in html, "Live BiQuote signal renderer is missing")
+          require("No se muestran COMPRA, VENTA, entrada, SL ni TP hasta integrar el feed Vantage MT5" not in html,
+                  "Obsolete Vantage-only signal block is still present")
           require("YA TOMÉ LA ENTRADA" not in html, "Obsolete manual entry tracking button is still present")
           require("calibrationStats" not in html and "gedeonEarlyWarning" not in html,
                   "Obsolete manual calibration/duplicate early-warning module is still present")
@@ -200,7 +203,7 @@ jobs:
               "signals_activated": bridge.get("signals_activated"),
               "orders_sent": bridge.get("orders_sent"),
           }))
-          print("PANEL: HTTP 200; M5/M15 selector restored, M30 manual; original navigation active; PWA cache v32 present")
+          print("PANEL: HTTP 200; M5/M15 selector restored, M30 manual; original navigation and BiQuote signal renderer active; PWA cache v33 present")
 
           try:
               push = get_json(api + "/api/push/public-key", attempts=2, delay=2)

@@ -159,9 +159,9 @@ jobs:
               worker = response.read().decode("utf-8", "replace")
               require("global-signal-scanner-shell-v31" in worker, "PWA cache v31 is not deployed")
           require("M15 · señal final" in html, "Panel does not identify M15 as the final signal timeframe")
-              require("YA TOMÉ LA ENTRADA" not in html, "Obsolete manual entry tracking button is still present")
-              require("calibrationStats" not in html and "gedeonEarlyWarning" not in html,
-                      "Obsolete manual calibration/duplicate early-warning module is still present")
+          require("YA TOMÉ LA ENTRADA" not in html, "Obsolete manual entry tracking button is still present")
+          require("calibrationStats" not in html and "gedeonEarlyWarning" not in html,
+                  "Obsolete manual calibration/duplicate early-warning module is still present")
           bridge = get_json(api + "/api/mt5/status")
           require(bridge.get("signals_activated") is False and bridge.get("orders_sent") is False,
                   "Vantage bridge must remain shadow-only")

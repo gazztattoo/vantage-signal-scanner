@@ -1527,7 +1527,8 @@ def lab_status():
             "provider_configured": DATA_MODE == "biquote" and BIQUOTE_RESEARCH_ENABLED,
             "data_mode": DATA_MODE,
             "signals_activated": False,
-            "automatic_push_scan_enabled": DATA_MODE == "biquote" and BIQUOTE_RESEARCH_ENABLED and bool(SIGNAL_CRON_SECRET),
+            "automatic_push_scan_enabled": DATA_MODE == "biquote" and BIQUOTE_RESEARCH_ENABLED and bool(SIGNAL_CRON_SECRET) and TEST_PUSH_ALERTS_ENABLED,
+            "push_alerts_enabled": TEST_PUSH_ALERTS_ENABLED,
             "automatic_push_timeframes": ["5min", "15min"] if DATA_MODE == "biquote" else [],
             "automatic_push_symbols": ["XAU/USD"] if DATA_MODE == "biquote" else [],
             "automatic_execution": False,
@@ -1840,6 +1841,7 @@ def resolve_pending_signal_outcomes(symbol, interval, recent_candles):
 
 
 SIGNAL_CRON_SECRET = os.environ.get("SIGNAL_CRON_SECRET", "")
+TEST_PUSH_ALERTS_ENABLED = os.environ.get("TEST_PUSH_ALERTS_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
 
 
 
@@ -2130,6 +2132,17 @@ def push_scan():
     supplied = request.headers.get("X-Scanner-Cron-Secret", "")
     if not SIGNAL_CRON_SECRET or not hmac.compare_digest(supplied, SIGNAL_CRON_SECRET):
         return jsonify({"error": "No autorizado."}), 401
+    # Safety gate: no trading alerts until the live provider has been checked
+    # against the user's Vantage MT5 Bid/Ask feed and explicitly enabled in TEST.
+    if not TEST_PUSH_ALERTS_ENABLED:
+        return jsonify({
+            "ok": True,
+            "status": "push_alerts_paused",
+            "reason": "A la espera de verificar la paridad de precios con Vantage MT5.",
+            "signals_activated": False,
+            "orders_sent": False,
+            "alerts_sent": 0,
+        }), 200
 
     scan_started_at = datetime.now(timezone.utc).isoformat()
     app.logger.info("TEST push scan started at %s", scan_started_at)

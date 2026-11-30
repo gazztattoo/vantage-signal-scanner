@@ -1521,8 +1521,31 @@ def lab_status():
             {"select": "id", "status": "in.(TP,SL)"},
         )
         subscriptions = exact_count("/rest/v1/push_subscriptions")
+        with MT5_LIVE_TICK_LOCK:
+            bridge_tick = dict(MT5_LIVE_TICK)
+        bridge_age = None
+        bridge_fresh = False
+        if bridge_tick.get("received_at"):
+            try:
+                bridge_age = (
+                    datetime.now(timezone.utc)
+                    - datetime.fromisoformat(bridge_tick["received_at"]).astimezone(timezone.utc)
+                ).total_seconds()
+                bridge_fresh = 0 <= bridge_age <= 15
+            except (TypeError, ValueError):
+                bridge_age = None
         return jsonify({
             "checked_at": datetime.now(timezone.utc).isoformat(),
+            "vantage_bridge": {
+                "configured": bool(MT5_INGEST_TOKEN),
+                "tick_received": bool(bridge_tick),
+                "tick_fresh": bridge_fresh,
+                "tick_age_seconds": round(bridge_age, 1) if bridge_age is not None else None,
+                "status": "CONNECTED" if bridge_fresh else "DISCONNECTED",
+                "reference_only": True,
+                "signals_activated": False,
+                "orders_sent": False,
+            },
             "data_provider": "biquote" if DATA_MODE == "biquote" else None,
             "provider_configured": DATA_MODE == "biquote" and BIQUOTE_RESEARCH_ENABLED,
             "data_mode": DATA_MODE,

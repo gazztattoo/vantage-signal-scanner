@@ -854,6 +854,16 @@ select,button{border-radius:9px}
       <div class="stat"><span>VICTORIAS / PÉRDIDAS</span><strong>—</strong></div>
       <div class="stat"><span>EXPECTATIVA MEDIA</span><strong>—</strong></div>
     </div>
+    <div id="learningCounterfactual" style="margin-top:14px;padding:12px;border:1px solid var(--line,#30343b);border-radius:10px">
+      <div style="font-weight:800;font-size:12px;margin-bottom:8px">SEGUIMIENTO AUTOMÁTICO DE SEÑALES NO OPERADAS</div>
+      <div id="learningCounterfactualMetrics" class="stat-grid">
+        <div class="stat"><span>SEÑALES VALIDADAS</span><strong>—</strong></div>
+        <div class="stat"><span>ENTRADAS ALCANZADAS</span><strong>—</strong></div>
+        <div class="stat"><span>SIN ENTRADA</span><strong>—</strong></div>
+        <div class="stat"><span>TP / SL CONTRAFACTUAL</span><strong>—</strong></div>
+      </div>
+      <p style="font-size:10px;color:var(--muted);margin:8px 0 0">Simulación independiente basada en velas BiQuote cerradas y niveles originales. No representa una operación real ni tu resultado personal.</p>
+    </div>
     <div id="learningPatterns" style="margin-top:14px"></div>
     <p style="font-size:11px;line-height:1.5;color:var(--muted);margin:14px 0 0">
       Solo cuenta resultados confirmados por el usuario o el bróker. Las estimaciones por velas no se mezclan con resultados reales.
@@ -1987,6 +1997,7 @@ if ("serviceWorker" in navigator) {
   const status=document.getElementById("learningStatus");
   const metrics=document.getElementById("learningMetrics");
   const patterns=document.getElementById("learningPatterns");
+  const counterfactualMetrics=document.getElementById("learningCounterfactualMetrics");
   const details=document.getElementById("learningDetails");
   const refreshButton=document.getElementById("learningRefresh");
   if(!status||!metrics||!patterns)return;
@@ -2007,6 +2018,15 @@ if ("serviceWorker" in navigator) {
       ].map(([label,value])=>'<div class="stat"><span>'+label+'</span><strong>'+esc(value)+'</strong></div>').join("");
       const rate=data.win_rate===null?"Sin muestra":number(data.win_rate*100,1)+"%";
       status.textContent="MEMORIA ACTIVA · "+rate+" de acierto verificado · "+esc(data.strategy_version||"versión TEST")+" · solo observación";
+      const cf=data.counterfactual||{};
+      if(counterfactualMetrics){
+        counterfactualMetrics.innerHTML=[
+          ["SEÑALES VALIDADAS",number(cf.validated_signals,0)],
+          ["ENTRADAS ALCANZADAS",number(cf.entry_triggered,0)],
+          ["SIN ENTRADA",number(cf.no_entry,0)],
+          ["TP / SL CONTRAFACTUAL",number(cf.wins,0)+" / "+number(cf.losses,0)]
+        ].map(([label,value])=>'<div class="stat"><span>'+label+'</span><strong>'+esc(value)+'</strong></div>').join("");
+      }
       const items=data.patterns||[];
       const legacyLine='<div style="font-size:11px;color:var(--muted);margin-bottom:10px">MEMORIA HISTÓRICA SEPARADA · '+esc(number(data.legacy_cases_studied,0))+' registros antiguos · '+esc(number(data.legacy_verified_outcomes,0))+' resultados confirmados ('+esc(number(data.legacy_verified_losses,0))+' pérdidas). No se mezclan con la estrategia actual.</div>';
       patterns.innerHTML=legacyLine+(items.length

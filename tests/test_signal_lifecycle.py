@@ -199,14 +199,14 @@ class M15LifecycleTests(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertIn("antigua", result["reason"])
 
-    def test_stale_m30_context_blocks_validation(self):
+    def test_stale_m30_context_is_context_only_and_does_not_block_validation(self):
         stale_context = {**M30, "candle_age_minutes": 40}
         result = evaluate_m15_confirmation(
             self.context, M5, stale_context,
             {**QUOTE, "bid": 3613.1, "ask": 3613.3}, now=NOW
         )
-        self.assertFalse(result["valid"])
-        self.assertIn("desactualizado", result["reason"])
+        self.assertTrue(result["valid"])
+        self.assertNotIn("desactualizado", result["reason"])
 
     def test_invalid_stop_target_order_is_rejected(self):
         invalid = {**BASE, "planned_stop_loss": 3590.0, "planned_take_profit": 3620.0}

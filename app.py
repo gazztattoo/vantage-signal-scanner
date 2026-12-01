@@ -3785,7 +3785,11 @@ def learning_summary():
                 case["outcome_r"] = match.get("result_r")
                 case["outcome_source"] = "USER_CONFIRMED" if str(match.get("result_source") or "").upper().startswith("USER_CONFIRMED") else "BROKER_CONFIRMED"
         from learning_engine import build_learning_summary
-        report = build_learning_summary(cases, patterns_response.json())
+        report = build_learning_summary(
+            cases,
+            patterns_response.json(),
+            strategy_version=os.environ.get("GSS_STRATEGY_VERSION", "gss-test-v1"),
+        )
         report.update({
             "available": True,
             "mode": "OBSERVATION_ONLY",

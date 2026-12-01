@@ -2071,7 +2071,7 @@ def get_test_active_trade():
             return jsonify({"error":"Activa las notificaciones en este dispositivo antes de registrar una operación."}), 403
         response = requests.get(
             SUPABASE_URL + "/rest/v1/gss_test_active_trades",
-            params={"select":"id,symbol,timeframe,side,entry_price,stop_loss,take_profit,status,created_at",
+            params={"select":"id,symbol,timeframe,side,entry_price,stop_loss,take_profit,status,created_at,be_alert_sent_at",
                     "owner_endpoint":"eq." + endpoint,
                     "status":"in.(ACTIVE,CLOSE_ALERT_SENT)","order":"created_at.desc","limit":"1"},
             headers=supabase_headers(), timeout=12,
@@ -2136,6 +2136,54 @@ def start_test_trade():
                         "orders_sent":False,"environment":"TEST"}), 201
     except (RuntimeError, requests.RequestException):
         return jsonify({"error":"No se pudo registrar la operación en TEST."}), 502
+
+
+@app.route("/api/trades/levels", methods=["POST"])
+def update_test_trade_levels():
+    payload = request.get_json(silent=True) or {}
+    endpoint = str(payload.get("endpoint") or "").strip()
+    trade_id = str(payload.get("trade_id") or "").strip()
+    try:
+        entry = float(payload.get("entry_price"))
+        sl = float(payload.get("stop_loss"))
+    except (TypeError, ValueError):
+        return jsonify({"error":"Introduce una entrada y un stop loss válidos."}), 400
+    if (not trade_id or len(trade_id) > 64 or not math.isfinite(entry) or entry <= 0
+        or not math.isfinite(sl) or sl <= 0):
+        return jsonify({"error":"Niveles de operación no válidos."}), 400
+    try:
+        if not _test_registered_subscription(endpoint):
+            return jsonify({"error":"Dispositivo no autorizado."}), 403
+        current = requests.get(
+            SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+            params={"select":"id,side,be_alert_sent_at","id":"eq."+trade_id,
+                    "owner_endpoint":"eq."+endpoint,"status":"eq.ACTIVE","limit":"1"},
+            headers=supabase_headers(), timeout=12,
+        )
+        if current.status_code != 200:
+            raise RuntimeError("No se pudo consultar la operación activa.")
+        rows = current.json()
+        if not rows:
+            return jsonify({"error":"No se encontró una operación activa para este dispositivo."}), 404
+        trade = rows[0]
+        if trade.get("be_alert_sent_at"):
+            return jsonify({"error":"La alerta +1R ya fue enviada; no se pueden recalibrar sus niveles."}), 409
+        if ((trade["side"] == "COMPRA" and sl >= entry)
+            or (trade["side"] == "VENTA" and sl <= entry)):
+            return jsonify({"error":"El SL inicial debe quedar por debajo de la entrada en COMPRA y por encima en VENTA."}), 400
+        updated = requests.patch(
+            SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+            params={"id":"eq."+trade_id,"owner_endpoint":"eq."+endpoint,"status":"eq.ACTIVE",
+                    "be_alert_sent_at":"is.null"},
+            headers={**supabase_headers(),"Prefer":"return=representation"},
+            json={"entry_price":entry,"stop_loss":sl},
+            timeout=12,
+        )
+        if updated.status_code != 200 or not updated.json():
+            return jsonify({"error":"No se pudieron guardar los niveles; vuelve a consultar el seguimiento."}), 409
+        return jsonify({"ok":True,"trade":updated.json()[0],"orders_sent":False})
+    except (RuntimeError, requests.RequestException):
+        return jsonify({"error":"No se pudieron actualizar los niveles de TEST."}), 502
 
 
 @app.route("/api/trades/close", methods=["POST"])

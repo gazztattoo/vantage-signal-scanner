@@ -2396,7 +2396,7 @@ def _send_test_trade_one_shot(trade, state_column, title, body, event_type, tag,
     return "alert_sent"
 
 
-def monitor_test_manual_trades():
+def monitor_test_manual_trades(check_candles=True, check_quotes=True):
     """Cron-side monitor: two consecutive closed-bar reversal confirmations before push."""
     try:
         active = requests.get(
@@ -2411,101 +2411,106 @@ def monitor_test_manual_trades():
         for trade in active.json():
             interval = trade["timeframe"]
             try:
-                # Check live reference Bid/Ask on every cron pass. This adds an
-                # intrabar adverse-risk warning; closed-candle reversal checks remain separate.
-                try:
-                    if market_session(trade["symbol"])["open"]:
-                        tick = fetch_biquote_research_tick(trade["symbol"])
-                        adverse = _evaluate_adverse_trade_risk(
-                            trade["side"], trade["entry_price"], trade["stop_loss"],
-                            tick.get("bid"), tick.get("ask")
-                        )
-                        if adverse.get("eligible"):
-                            if adverse.get("early_warning") and not trade.get("adverse_warning_sent_at"):
-                                risk_r = adverse["adverse_r"]
-                                alert_status = _send_test_trade_one_shot(
-                                    trade, "adverse_warning_sent_at",
-                                    "⚠️ OPERACIÓN EN CONTRA · REVISA MT5",
-                                    f"XAU/USD · {trade['side']} {interval}. BiQuote de referencia muestra un movimiento adverso de {risk_r:.2f}R desde la entrada. Revisa el riesgo y el SL directamente en Vantage MT5. No es precio de ejecución.",
-                                    "ADVERSE_MOVE_025R", "gss-adverse-warning",
-                                    {"reference_price":adverse["reference_price"],"adverse_r":risk_r,
-                                     "entry_price":trade["entry_price"],"stop_loss":trade["stop_loss"]}
-                                )
-                                outcomes.append({"trade_id":trade["id"],"status":alert_status,"stage":"adverse_025r"})
-                            if adverse.get("sl_proximity") and not trade.get("sl_proximity_alert_sent_at"):
-                                crossed = adverse.get("reference_crossed_stop")
-                                title = "🚨 REFERENCIA SUPERÓ EL NIVEL SL · VERIFICA MT5" if crossed else "🔴 PRECIO CERCA DEL SL · REVISA MT5"
-                                body = (
-                                    f"XAU/USD · {trade['side']} {interval}. La cotización BiQuote de referencia "
-                                    f"{'ha superado' if crossed else 'está cerca de'} tu nivel SL ({float(trade['stop_loss']):.3f}). "
-                                    "Comprueba inmediatamente el estado real de la operación en Vantage MT5. "
-                                    "Gedeón no puede confirmar ejecución ni modificar órdenes."
-                                )
-                                alert_status = _send_test_trade_one_shot(
-                                    trade, "sl_proximity_alert_sent_at", title, body,
-                                    "SL_PROXIMITY_REFERENCE", "gss-sl-proximity",
-                                    {"reference_price":adverse["reference_price"],
-                                     "adverse_r":adverse["adverse_r"],
-                                     "distance_to_stop":adverse["distance_to_stop"],
-                                     "reference_crossed_stop":crossed,
-                                     "stop_loss":trade["stop_loss"]}
-                                )
-                                outcomes.append({"trade_id":trade["id"],"status":alert_status,"stage":"sl_proximity"})
-                        if not trade.get("be_alert_sent_at") and trade.get("stop_loss") is not None:
-                            be_check = _evaluate_break_even_1r(
+                if check_quotes:
+                    # Check live reference Bid/Ask on every cron pass. This adds an
+                    # intrabar adverse-risk warning; closed-candle reversal checks remain separate.
+                    try:
+                        if market_session(trade["symbol"])["open"]:
+                            tick = fetch_biquote_research_tick(trade["symbol"])
+                            adverse = _evaluate_adverse_trade_risk(
                                 trade["side"], trade["entry_price"], trade["stop_loss"],
                                 tick.get("bid"), tick.get("ask")
                             )
-                            if be_check.get("eligible") and be_check.get("reached"):
-                                claimed_at = datetime.now(timezone.utc).isoformat()
-                                claim = requests.patch(
-                                    SUPABASE_URL + "/rest/v1/gss_test_active_trades",
-                                    params={"id":"eq."+trade["id"],"status":"eq.ACTIVE","be_alert_sent_at":"is.null"},
-                                    headers={**supabase_headers(),"Prefer":"return=representation"},
-                                    json={"be_alert_sent_at":claimed_at},
-                                    timeout=12,
+                            if adverse.get("eligible"):
+                                if adverse.get("early_warning") and not trade.get("adverse_warning_sent_at"):
+                                    risk_r = adverse["adverse_r"]
+                                    alert_status = _send_test_trade_one_shot(
+                                        trade, "adverse_warning_sent_at",
+                                        "⚠️ OPERACIÓN EN CONTRA · REVISA MT5",
+                                        f"XAU/USD · {trade['side']} {interval}. BiQuote de referencia muestra un movimiento adverso de {risk_r:.2f}R desde la entrada. Revisa el riesgo y el SL directamente en Vantage MT5. No es precio de ejecución.",
+                                        "ADVERSE_MOVE_025R", "gss-adverse-warning",
+                                        {"reference_price":adverse["reference_price"],"adverse_r":risk_r,
+                                         "entry_price":trade["entry_price"],"stop_loss":trade["stop_loss"]}
+                                    )
+                                    outcomes.append({"trade_id":trade["id"],"status":alert_status,"stage":"adverse_025r"})
+                                if adverse.get("sl_proximity") and not trade.get("sl_proximity_alert_sent_at"):
+                                    crossed = adverse.get("reference_crossed_stop")
+                                    title = "🚨 REFERENCIA SUPERÓ EL NIVEL SL · VERIFICA MT5" if crossed else "🔴 PRECIO CERCA DEL SL · REVISA MT5"
+                                    body = (
+                                        f"XAU/USD · {trade['side']} {interval}. La cotización BiQuote de referencia "
+                                        f"{'ha superado' if crossed else 'está cerca de'} tu nivel SL ({float(trade['stop_loss']):.3f}). "
+                                        "Comprueba inmediatamente el estado real de la operación en Vantage MT5. "
+                                        "Gedeón no puede confirmar ejecución ni modificar órdenes."
+                                    )
+                                    alert_status = _send_test_trade_one_shot(
+                                        trade, "sl_proximity_alert_sent_at", title, body,
+                                        "SL_PROXIMITY_REFERENCE", "gss-sl-proximity",
+                                        {"reference_price":adverse["reference_price"],
+                                         "adverse_r":adverse["adverse_r"],
+                                         "distance_to_stop":adverse["distance_to_stop"],
+                                         "reference_crossed_stop":crossed,
+                                         "stop_loss":trade["stop_loss"]}
+                                    )
+                                    outcomes.append({"trade_id":trade["id"],"status":alert_status,"stage":"sl_proximity"})
+                            if not trade.get("be_alert_sent_at") and trade.get("stop_loss") is not None:
+                                be_check = _evaluate_break_even_1r(
+                                    trade["side"], trade["entry_price"], trade["stop_loss"],
+                                    tick.get("bid"), tick.get("ask")
                                 )
-                                if claim.status_code != 200:
-                                    outcomes.append({"trade_id":trade["id"],"status":"be_alert_claim_error"})
-                                elif claim.json():
-                                    subscription = _test_registered_subscription(trade["owner_endpoint"])
-                                    if not subscription:
-                                        requests.patch(
-                                            SUPABASE_URL + "/rest/v1/gss_test_active_trades",
-                                            params={"id":"eq."+trade["id"],"be_alert_sent_at":"eq."+claimed_at},
-                                            headers={**supabase_headers(),"Prefer":"return=minimal"},
-                                            json={"be_alert_sent_at":None}, timeout=12,
-                                        )
-                                        outcomes.append({"trade_id":trade["id"],"status":"device_subscription_missing","stage":"break_even"})
-                                    else:
-                                        try:
-                                            send_web_push(subscription,{
-                                                "title":"🟢 +1R ALCANZADO · REVISA BREAK EVEN",
-                                                "body":f"XAU/USD · {trade['side']} en seguimiento {interval}. BiQuote de referencia alcanzó +1R (nivel orientativo {be_check['trigger_price']:.3f}). Verifica tu precio real y costes en Vantage MT5; si procede, considera ajustar el SL a BE neto. Gedeón no modifica órdenes.",
-                                                "tag":"gss-break-even-1r-"+trade["id"],
-                                                "url":"https://global-signal-push-test-panel.onrender.com/panel_escaner_vantage.html?view=scanner&trade_tracking=1",
-                                                "data":{"event_type":"BREAK_EVEN_1R","trade_id":trade["id"],"symbol":"XAU/USD",
-                                                        "timeframe":interval,"side":trade["side"],"entry_price":trade["entry_price"],
-                                                        "initial_stop_loss":trade["stop_loss"],"trigger_price":be_check["trigger_price"],
-                                                        "reference_price":be_check["reference_price"],"risk_multiple":1,
-                                                        "provider":"biquote","execution_price":False,"orders_sent":False}
-                                            })
-                                            outcomes.append({"trade_id":trade["id"],"status":"break_even_1r_alert_sent","trigger_price":be_check["trigger_price"]})
-                                        except Exception as exc:
-                                            if _push_subscription_is_stale(exc):
-                                                _remove_push_subscription(trade["owner_endpoint"])
-                                                outcomes.append({"trade_id":trade["id"],"status":"device_subscription_stale","stage":"break_even"})
-                                            else:
-                                                requests.patch(
-                                                    SUPABASE_URL + "/rest/v1/gss_test_active_trades",
-                                                    params={"id":"eq."+trade["id"],"be_alert_sent_at":"eq."+claimed_at},
-                                                    headers={**supabase_headers(),"Prefer":"return=minimal"},
-                                                    json={"be_alert_sent_at":None}, timeout=12,
-                                                )
-                                                raise
-                except Exception:
-                    app.logger.exception("No se pudo evaluar cotización de riesgo TEST trade_id=%s",trade.get("id"))
-                    outcomes.append({"trade_id":trade.get("id"),"status":"reference_quote_unavailable"})
+                                if be_check.get("eligible") and be_check.get("reached"):
+                                    claimed_at = datetime.now(timezone.utc).isoformat()
+                                    claim = requests.patch(
+                                        SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+                                        params={"id":"eq."+trade["id"],"status":"eq.ACTIVE","be_alert_sent_at":"is.null"},
+                                        headers={**supabase_headers(),"Prefer":"return=representation"},
+                                        json={"be_alert_sent_at":claimed_at},
+                                        timeout=12,
+                                    )
+                                    if claim.status_code != 200:
+                                        outcomes.append({"trade_id":trade["id"],"status":"be_alert_claim_error"})
+                                    elif claim.json():
+                                        subscription = _test_registered_subscription(trade["owner_endpoint"])
+                                        if not subscription:
+                                            requests.patch(
+                                                SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+                                                params={"id":"eq."+trade["id"],"be_alert_sent_at":"eq."+claimed_at},
+                                                headers={**supabase_headers(),"Prefer":"return=minimal"},
+                                                json={"be_alert_sent_at":None}, timeout=12,
+                                            )
+                                            outcomes.append({"trade_id":trade["id"],"status":"device_subscription_missing","stage":"break_even"})
+                                        else:
+                                            try:
+                                                send_web_push(subscription,{
+                                                    "title":"🟢 +1R ALCANZADO · REVISA BREAK EVEN",
+                                                    "body":f"XAU/USD · {trade['side']} en seguimiento {interval}. BiQuote de referencia alcanzó +1R (nivel orientativo {be_check['trigger_price']:.3f}). Verifica tu precio real y costes en Vantage MT5; si procede, considera ajustar el SL a BE neto. Gedeón no modifica órdenes.",
+                                                    "tag":"gss-break-even-1r-"+trade["id"],
+                                                    "url":"https://global-signal-push-test-panel.onrender.com/panel_escaner_vantage.html?view=scanner&trade_tracking=1",
+                                                    "data":{"event_type":"BREAK_EVEN_1R","trade_id":trade["id"],"symbol":"XAU/USD",
+                                                            "timeframe":interval,"side":trade["side"],"entry_price":trade["entry_price"],
+                                                            "initial_stop_loss":trade["stop_loss"],"trigger_price":be_check["trigger_price"],
+                                                            "reference_price":be_check["reference_price"],"risk_multiple":1,
+                                                            "provider":"biquote","execution_price":False,"orders_sent":False}
+                                                })
+                                                outcomes.append({"trade_id":trade["id"],"status":"break_even_1r_alert_sent","trigger_price":be_check["trigger_price"]})
+                                            except Exception as exc:
+                                                if _push_subscription_is_stale(exc):
+                                                    _remove_push_subscription(trade["owner_endpoint"])
+                                                    outcomes.append({"trade_id":trade["id"],"status":"device_subscription_stale","stage":"break_even"})
+                                                else:
+                                                    requests.patch(
+                                                        SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+                                                        params={"id":"eq."+trade["id"],"be_alert_sent_at":"eq."+claimed_at},
+                                                        headers={**supabase_headers(),"Prefer":"return=minimal"},
+                                                        json={"be_alert_sent_at":None}, timeout=12,
+                                                    )
+                                                    raise
+                    except Exception:
+                        app.logger.exception("No se pudo evaluar cotización de riesgo TEST trade_id=%s",trade.get("id"))
+                        outcomes.append({"trade_id":trade.get("id"),"status":"reference_quote_unavailable"})
+    
+                    if not check_candles:
+                    outcomes.append({"trade_id":trade["id"],"status":"quote_monitor_only"})
+                    continue
 
                 with app.test_client() as client:
                     token = access_serializer().dumps({"access":True})
@@ -2641,6 +2646,33 @@ def monitor_test_manual_trades():
     except Exception:
         app.logger.exception("No se pudo ejecutar el monitor manual TEST.")
         return [{"status":"monitor_error"}]
+
+
+@app.route("/api/trades/monitor", methods=["POST"])
+def trade_risk_monitor_scan():
+    """One-minute TEST-only reference-quote monitor; does not run signal scanning."""
+    if DATA_MODE != "biquote" or not BIQUOTE_RESEARCH_ENABLED:
+        return jsonify({"error":"El monitor requiere BiQuote en TEST.","signals_activated":False,"orders_sent":False}), 503
+    supplied = request.headers.get("X-Scanner-Cron-Secret", "")
+    secret_authorized = bool(
+        SIGNAL_CRON_SECRET and hmac.compare_digest(supplied, SIGNAL_CRON_SECRET)
+    )
+    authorization = request.headers.get("Authorization", "")
+    oidc_authorized = (
+        authorization.startswith("Bearer ")
+        and verify_github_actions_oidc(authorization[7:].strip())
+    )
+    if not (secret_authorized or oidc_authorized):
+        return jsonify({"error":"No autorizado."}), 401
+    results = monitor_test_manual_trades(check_candles=False, check_quotes=True)
+    return jsonify({
+        "ok": True,
+        "status": "trade_risk_monitor_only",
+        "trade_monitor": results,
+        "signals_activated": False,
+        "orders_sent": False,
+    }), 200
+
 
 
 @app.route("/api/push/scan", methods=["POST"])

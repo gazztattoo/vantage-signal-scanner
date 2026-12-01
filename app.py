@@ -22,6 +22,7 @@ from signal_lifecycle import (
     restore_m15_prealert_context,
     evaluate_m15_confirmation,
     prealert_entry_not_crossed,
+    prealert_invalidation_reason,
     same_m15_plan,
     prealert_minimum_lead_elapsed,
 )
@@ -2913,6 +2914,9 @@ def push_scan():
                         saved_row.get("direction") if saved_row else None,
                         max_age_minutes=20,
                     )
+                    active_prealert_invalidation_reason = prealert_invalidation_reason(
+                        saved_active_context, data
+                    )
                     if saved_active_context is not None:
                         fresh_context = None
                     current_m15_candle = str(data.get("candle_time") or "")
@@ -3011,6 +3015,11 @@ def push_scan():
                                 direction = "ESPERAR"
                         else:
                             direction = "ESPERAR"
+
+                    if active_prealert_invalidation_reason:
+                        m15_prealert_context = None
+                        direction = "PREALERTA_CANCELADA"
+                        terminal_prealert_reason = active_prealert_invalidation_reason
 
                     outcome_result = resolve_pending_signal_outcomes(
                         symbol, "15min", data.get("recent_candles", [])

@@ -98,6 +98,22 @@ def same_m15_plan(first: dict[str, Any] | None, second: dict[str, Any] | None) -
         return False
 
 
+def prealert_invalidation_reason(prealert: dict[str, Any] | None, current_m15: dict[str, Any]) -> str | None:
+    """Cancel a still-active M15 plan when current closed-bar context turns against it."""
+    if not isinstance(prealert, dict):
+        return None
+    side = prealert.get("side")
+    if side not in ("BUY", "SELL"):
+        return "La dirección de la prealerta M15 dejó de ser verificable."
+    expected_bias = "BULL" if side == "BUY" else "BEAR"
+    if current_m15.get("primary_bias") != expected_bias:
+        return "El sesgo M15 actual ya no respalda la dirección de la prealerta; oportunidad cancelada."
+    opposite_impulse = "BEAR" if side == "BUY" else "BULL"
+    if current_m15.get("recent_impulse_direction") == opposite_impulse:
+        return "El impulso reciente de las velas M15 se movió en sentido contrario; oportunidad cancelada."
+    return None
+
+
 def encode_m15_prealert_context(context: dict[str, Any]) -> str:
     return _PREALERT_PREFIX + json.dumps(context, separators=(",", ":"), sort_keys=True)
 

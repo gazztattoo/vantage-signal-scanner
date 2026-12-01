@@ -7,6 +7,7 @@ from signal_lifecycle import (
     restore_m15_prealert_context,
     evaluate_m15_confirmation,
     prealert_entry_not_crossed,
+    prealert_invalidation_reason,
     same_m15_plan,
     prealert_minimum_lead_elapsed,
 )
@@ -55,6 +56,28 @@ class M15LifecycleTests(unittest.TestCase):
         changed_candle = {**self.context, "candle_time": (NOW - timedelta(minutes=10)).isoformat()}
         for changed in (changed_entry, changed_stop, changed_target, changed_atr, changed_side, changed_candle):
             self.assertFalse(same_m15_plan(self.context, changed))
+
+    def test_active_sell_prealert_is_cancelled_by_bullish_m15_impulse(self):
+        reason = prealert_invalidation_reason(
+            self.context,
+            {"primary_bias": "BEAR", "recent_impulse_direction": "BULL"},
+        )
+        self.assertIsNotNone(reason)
+        self.assertIn("impulso reciente", reason)
+
+    def test_active_sell_prealert_is_cancelled_when_m15_bias_turns_bullish(self):
+        reason = prealert_invalidation_reason(
+            self.context,
+            {"primary_bias": "BULL", "recent_impulse_direction": "NEUTRAL"},
+        )
+        self.assertIsNotNone(reason)
+        self.assertIn("sesgo M15", reason)
+
+    def test_active_prealert_survives_when_bias_and_impulse_still_support_it(self):
+        self.assertIsNone(prealert_invalidation_reason(
+            self.context,
+            {"primary_bias": "BEAR", "recent_impulse_direction": "BEAR"},
+        ))
 
     def test_prealert_is_persistable_and_restorable(self):
         fingerprint = encode_m15_prealert_context(self.context)

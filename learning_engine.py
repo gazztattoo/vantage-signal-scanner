@@ -254,6 +254,8 @@ def build_learning_summary(
             "status": "CANDIDATE" if lower >= 0.35 else "OBSERVING",
         })
 
+    error_diagnostics = build_error_diagnostics(counterfactual_cases)
+
     return {
         "cases_studied": len(active_cases),
         "legacy_cases_studied": len(legacy_cases),
@@ -284,8 +286,126 @@ def build_learning_summary(
             "label": "ESTIMACIÓN CONTRAFACTUAL POR VELAS · NO ES RESULTADO DE UNA OPERACIÓN REAL",
         },
         "patterns": sorted(discovered, key=lambda x: (x["sample_count"], x["average_r"] or -999), reverse=True)[:12],
+        "error_diagnostics": error_diagnostics,
         "stored_patterns": patterns[:12],
         "minimum_pattern_sample": MIN_PATTERN_SAMPLE,
         "learning_mode": "OBSERVATION_ONLY",
         "automatic_strategy_changes": False,
     }
+
+
+
+def build_error_diagnostics(counterfactual_cases: list[dict], min_sample: int = 5) -> dict:
+    """Describe recurring weak contexts from replayed signals; never creates rules."""
+    dimensions = (
+        ("primary_bias", lambda c: _nested(c, "context", "primary_bias")),
+        ("regime", lambda c: _nested(c, "context", "regime")),
+        ("recent_impulse", lambda c: _nested(c, "context", "recent_impulse_direction")),
+        ("structure", lambda c: _nested(c, "context", "structure", "type")),
+        ("score_band", lambda c: (
+            "6-7" if (_nested(c, "context", "score", default=0) or 0) >= 6
+            else "4-5" if (_nested(c, "context", "score", default=0) or 0) >= 4
+            else "0-3"
+        )),
+        ("side", lambda c: c.get("side")),
+    )
+    closed = [
+        row for row in (counterfactual_cases or [])
+        if row.get("counterfactual", {}).get("status") in ("TP", "SL")
+        and row.get("counterfactual", {}).get("result_r") is not None
+    ]
+    buckets: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for case in closed:
+        for dimension, getter in dimensions:
+            value = getter(case)
+            if value is not None and str(value) not in ("", "None", "INSUFFICIENT"):
+                buckets[(dimension, str(value))].append(case)
+
+    recurring = []
+    for (dimension, value), rows in buckets.items():
+        n = len(rows)
+        losses = sum(row["counterfactual"]["status"] == "SL" for row in rows)
+        if n < min_sample or losses < 3 or losses / n < 0.60:
+            continue
+        r_values = [float(row["counterfactual"]["result_r"]) for row in rows]
+        recurring.append({
+            "dimension": dimension,
+            "value": value,
+            "sample_count": n,
+            "stop_outs": losses,
+            "targets": n - losses,
+            "stop_out_rate": round(losses / n, 4),
+            "average_r": round(sum(r_values) / len(r_values), 4),
+            "status": "REPEATED_WEAKNESS_TO_REVIEW",
+        })
+    no_entry = sum(
+        row.get("counterfactual", {}).get("status") == "NO_ENTRY"
+        for row in (counterfactual_cases or [])
+    )
+    ambiguous = sum(
+        row.get("counterfactual", {}).get("status") == "AMBIGUOUS"
+        for row in (counterfactual_cases or [])
+    )
+    return {
+        "evaluated_closed_signals": len(closed),
+        "no_entry_is_not_a_loss": no_entry,
+        "ambiguous_excluded": ambiguous,
+        "minimum_sample": min_sample,
+        "recurring_weaknesses": sorted(
+            recurring, key=lambda x: (x["stop_out_rate"], x["sample_count"]), reverse=True
+        )[:10],
+        "mode": "DESCRIPTIVE_ONLY_NO_STRATEGY_CHANGES",
+    }
+
+
+def find_similar_cases(
+    current_context: dict,
+    cases: list[dict],
+    strategy_version: str,
+    limit: int = 5,
+) -> list[dict]:
+    """Find prior validated cases with comparable market context, same strategy version."""
+    dimensions = (
+        ("primary_bias", lambda c: _nested(c, "context", "primary_bias"), 2.0),
+        ("regime", lambda c: _nested(c, "context", "regime"), 2.0),
+        ("recent_impulse_direction", lambda c: _nested(c, "context", "recent_impulse_direction"), 1.5),
+        ("structure_type", lambda c: _nested(c, "context", "structure", "type"), 1.5),
+        ("side", lambda c: c.get("side"), 2.0),
+    )
+    scored = []
+    for case in (cases or []):
+        if case.get("strategy_version") != strategy_version or case.get("decision_type") != "VALIDATED":
+            continue
+        outcome = case.get("counterfactual")
+        if not isinstance(outcome, dict) or outcome.get("status") not in ("TP", "SL", "NO_ENTRY", "EXPIRED"):
+            continue
+        points = total = 0.0
+        matches = []
+        context = case.get("context") or {}
+        for name, getter, weight in dimensions:
+            current_value = (
+                current_context.get("side") if name == "side"
+                else _nested(current_context, "structure", "type") if name == "structure_type"
+                else current_context.get(name)
+            )
+            prior_value = getter(case)
+            if current_value is None or prior_value is None:
+                continue
+            total += weight
+            if str(current_value) == str(prior_value):
+                points += weight
+                matches.append(name)
+        if total <= 0:
+            continue
+        similarity = points / total
+        scored.append({
+            "case_key": case.get("case_key"),
+            "side": case.get("side"),
+            "similarity": round(similarity, 4),
+            "matching_dimensions": matches,
+            "counterfactual_status": outcome.get("status"),
+            "counterfactual_r": outcome.get("result_r"),
+            "timeframe": case.get("timeframe"),
+            "created_at": case.get("created_at"),
+        })
+    return sorted(scored, key=lambda x: (x["similarity"], x.get("created_at") or ""), reverse=True)[:max(1, min(limit, 10))]

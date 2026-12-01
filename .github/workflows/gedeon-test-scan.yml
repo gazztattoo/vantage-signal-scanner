@@ -1,6 +1,9 @@
 name: Gedeon TEST signal scan
 
 on:
+  push:
+    paths:
+      - ".github/workflows/gedeon-test-scan.yml"
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:

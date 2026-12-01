@@ -2144,20 +2144,42 @@ def start_test_trade():
     try:
         if not _test_registered_subscription(endpoint):
             return jsonify({"error":"Este dispositivo no tiene notificaciones registradas."}), 403
+        signal_candle_time = str(payload.get("candle_time") or "").strip()[:80]
         existing = requests.get(
             SUPABASE_URL + "/rest/v1/gss_test_active_trades",
-            params={"select":"id,status","owner_endpoint":"eq."+endpoint,
+            params={"select":"id,status,symbol,timeframe,side,entry_price,stop_loss,take_profit,signal_candle_time",
+                    "owner_endpoint":"eq."+endpoint,
                     "status":"in.(ACTIVE,CLOSE_ALERT_SENT)","limit":"1"},
             headers=supabase_headers(), timeout=12,
         )
         if existing.status_code != 200:
             raise RuntimeError("No se pudo comprobar la operación activa.")
-        if existing.json():
-            return jsonify({"error":"Ya tienes una operación en seguimiento. Ciérrala antes de registrar otra."}), 409
+        existing_rows = existing.json()
+        if existing_rows:
+            current = existing_rows[0]
+            same_signal = (
+                current.get("symbol") == symbol
+                and current.get("timeframe") == timeframe
+                and current.get("side") == side
+                and str(current.get("signal_candle_time") or "").strip() == signal_candle_time
+            )
+            try:
+                same_signal = same_signal and all((
+                    math.isclose(float(current.get("entry_price")), entry, rel_tol=0, abs_tol=0.00001),
+                    math.isclose(float(current.get("stop_loss")), sl, rel_tol=0, abs_tol=0.00001),
+                    (tp is None and current.get("take_profit") is None)
+                    or (tp is not None and math.isclose(float(current.get("take_profit")), tp, rel_tol=0, abs_tol=0.00001)),
+                ))
+            except (TypeError, ValueError):
+                same_signal = False
+            if same_signal:
+                return jsonify({"ok":True,"already_active":True,"trade":current,
+                                "orders_sent":False,"environment":"TEST"}), 200
+            return jsonify({"error":"Ya tienes otra operación en seguimiento. No se registró una segunda."}), 409
         row = {
             "owner_endpoint":endpoint,"symbol":symbol,"timeframe":timeframe,"side":side,
             "entry_price":entry,"stop_loss":sl,"take_profit":tp,
-            "signal_candle_time":str(payload.get("candle_time") or "")[:80],
+            "signal_candle_time":signal_candle_time,
             "status":"ACTIVE",
         }
         saved = requests.post(

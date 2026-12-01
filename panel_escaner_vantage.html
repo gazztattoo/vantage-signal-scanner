@@ -738,7 +738,7 @@ select,button{border-radius:9px}
 
 <section class="card" id="manualTradeMonitor" style="display:none;margin-bottom:14px;border:1px solid #58f29a">
   <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-    <div><strong style="color:#b8ffd0">SEGUIMIENTO DE OPERACIÓN ACTIVO</strong><div id="manualTradeDetails" class="hint" style="margin-top:5px">Gedeón está vigilando tu operación.</div></div>
+    <div><strong id="manualTradeHeading" style="color:#b8ffd0">ESTADO DEL SEGUIMIENTO</strong><div id="manualTradeDetails" class="hint" style="margin-top:5px">Consultando la frescura de la cotización de referencia.</div></div>
     <button type="button" id="closeManualTrade" style="padding:11px 14px;border:1px solid #ff7777;border-radius:10px;background:#401b1b;color:#ffd0d0;font-weight:800">YA CERRÉ LA OPERACIÓN · DETENER SEGUIMIENTO</button>
   </div>
   <div id="manualTradeCloseStatus" class="hint" style="margin-top:8px">Gedeón calcula +1R con la entrada y el SL originales de la señal que confirmaste. BiQuote es referencia, no precio de ejecución de Vantage. No envía órdenes ni modifica tu SL.</div>
@@ -1073,6 +1073,7 @@ async function refreshManualTradePanel(){
   const panel=document.getElementById("manualTradeMonitor");
   const button=document.getElementById("closeManualTrade");
   const details=document.getElementById("manualTradeDetails");
+  const heading=document.getElementById("manualTradeHeading");
   if(!panel||!button)return;
   try{
     if(!("serviceWorker" in navigator)){panel.style.display="none";return;}
@@ -1085,7 +1086,19 @@ async function refreshManualTradePanel(){
     const trade=data.active_trade;
     if(!trade){panel.style.display="none";return;}
     panel.style.display="block";
-    details.textContent="XAU/USD · "+(trade.side==="COMPRA"?"COMPRA":"VENTA")+" · "+trade.timeframe+" · Entrada señal "+trade.entry_price+" · SL inicial "+trade.stop_loss+" · Estado "+trade.status+".";
+    const health=trade.monitor_health||{};
+    const base="XAU/USD · "+(trade.side==="COMPRA"?"COMPRA":"VENTA")+" · "+trade.timeframe+" · Entrada señal "+trade.entry_price+" · SL inicial "+trade.stop_loss+". ";
+    if(health.status==="REFERENCE_FEED_CURRENT"){
+      if(heading){heading.textContent="COTIZACIÓN DE REFERENCIA ACTUALIZADA";heading.style.color="#b8ffd0";}
+      const age=Number.isFinite(Number(health.age_seconds))?Math.round(Number(health.age_seconds))+" s":"reciente";
+      details.textContent=base+"BiQuote: "+health.reference_price+" · comprobada hace "+age+" · movimiento adverso "+Number(health.adverse_r||0).toFixed(2)+"R. Referencia, no precio Vantage.";
+    }else if(health.status==="MARKET_CLOSED"){
+      if(heading){heading.textContent="MERCADO CERRADO";heading.style.color="#f2d18b";}
+      details.textContent=base+"No hay cotización en vivo mientras el mercado está cerrado.";
+    }else{
+      if(heading){heading.textContent="SEGUIMIENTO SIN DATOS RECIENTES";heading.style.color="#ffaaaa";}
+      details.textContent=base+(health.label||"No se pudo confirmar una cotización reciente.")+" · No confíes en la vigilancia automática; revisa MT5 directamente.";
+    }
   }catch(error){
     panel.style.display="block";
     if(details)details.textContent=error.message||"No se pudo consultar el seguimiento activo.";

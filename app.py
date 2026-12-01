@@ -1221,14 +1221,14 @@ def analysis():
             symbol=symbol, timeframe=interval, signal=raw_signal, data_mode=DATA_MODE
         )
 
-        # TEST panel lifecycle guard: hide old M15 preparations after terminal state.
-        # Internal cron analysis is unchanged; only explicit panel requests get this overlay.
+        # TEST panel lifecycle guard: show only alert states that the scanner can actually deliver.
+        # Raw M15 direction without a saved prealert is context, not an actionable alert.
         if DATA_MODE == "biquote" and interval == "15min" and request.args.get("client") == "panel":
             try:
                 lifecycle_state = requests.get(
                     SUPABASE_URL + "/rest/v1/signal_alerts",
                     params={
-                        "select": "direction,created_at",
+                        "select": "direction,created_at,fingerprint",
                         "market": "eq." + symbol,
                         "timeframe": "eq.15min",
                         "order": "created_at.desc",
@@ -1239,11 +1239,50 @@ def analysis():
                 )
                 if lifecycle_state.status_code == 200:
                     lifecycle_rows = lifecycle_state.json()
-                    latest_direction = (
-                        str(lifecycle_rows[0].get("direction") or "")
-                        if lifecycle_rows else ""
-                    )
-                    if latest_direction in ("PREALERTA_EXPIRADA", "PREALERTA_CANCELADA"):
+                    latest_row = lifecycle_rows[0] if lifecycle_rows else {}
+                    latest_direction = str(latest_row.get("direction") or "")
+
+                    if latest_direction.startswith("PREPARAR_"):
+                        active_context = restore_m15_prealert_context(
+                            latest_row.get("fingerprint"),
+                            latest_direction,
+                            max_age_minutes=20,
+                        )
+                        live_quote = {}
+                        if active_context:
+                            try:
+                                live_quote = fetch_biquote_research_tick(symbol)
+                            except Exception:
+                                live_quote = {}
+                        if active_context and prealert_entry_not_crossed(active_context, live_quote):
+                            response_payload.update({
+                                "signal": "ESPERAR",
+                                "pre_signal": True,
+                                "pre_signal_side": active_context["side"],
+                                "entry": None,
+                                "stop_loss": None,
+                                "take_profit": None,
+                                "planned_entry": active_context["entry"],
+                                "planned_stop_loss": active_context["stop_loss"],
+                                "planned_take_profit": active_context["take_profit"],
+                                "reason": "Prealerta M15 activa. Esperando confirmación M5 en el mismo nivel; no perseguir el precio.",
+                                "m15_prealert_lifecycle": latest_direction,
+                            })
+                        else:
+                            response_payload.update({
+                                "signal": "ESPERAR",
+                                "pre_signal": False,
+                                "pre_signal_side": None,
+                                "entry": None,
+                                "stop_loss": None,
+                                "take_profit": None,
+                                "planned_entry": None,
+                                "planned_stop_loss": None,
+                                "planned_take_profit": None,
+                                "reason": "La prealerta M15 ya no está vigente o el precio cruzó su nivel. Esperar una nueva oportunidad.",
+                                "m15_prealert_lifecycle": "PREALERTA_NO_VIGENTE",
+                            })
+                    elif latest_direction in ("PREALERTA_EXPIRADA", "PREALERTA_CANCELADA"):
                         response_payload.update({
                             "signal": "ESPERAR",
                             "pre_signal": False,
@@ -1261,8 +1300,38 @@ def analysis():
                             ),
                             "m15_prealert_lifecycle": latest_direction,
                         })
+                    elif (
+                        not latest_direction.startswith("ENTRADA_VALIDADA_")
+                        and response_payload.get("signal") in ("COMPRA", "VENTA")
+                    ):
+                        response_payload.update({
+                            "signal": "ESPERAR",
+                            "pre_signal": False,
+                            "pre_signal_side": None,
+                            "entry": None,
+                            "stop_loss": None,
+                            "take_profit": None,
+                            "planned_entry": None,
+                            "planned_stop_loss": None,
+                            "planned_take_profit": None,
+                            "reason": "El análisis M15 detectó dirección, pero no existe una prealerta M15 activa validable por M5. No se envía una entrada tardía; esperar una nueva preparación.",
+                            "m15_prealert_lifecycle": latest_direction or "SIN_PREALERTA",
+                        })
             except (requests.RequestException, ValueError, TypeError):
                 app.logger.exception("No se pudo sincronizar el estado M15 del panel TEST.")
+                response_payload.update({
+                    "signal": "ESPERAR",
+                    "pre_signal": False,
+                    "pre_signal_side": None,
+                    "entry": None,
+                    "stop_loss": None,
+                    "take_profit": None,
+                    "planned_entry": None,
+                    "planned_stop_loss": None,
+                    "planned_take_profit": None,
+                    "reason": "No se pudo verificar el ciclo M15 en el almacenamiento. Se bloquea la entrada hasta recuperar la sincronización.",
+                    "m15_prealert_lifecycle": "ESTADO_NO_VERIFICADO",
+                })
 
         return jsonify(response_payload)
     except requests.RequestException:

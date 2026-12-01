@@ -2022,6 +2022,7 @@ if ("serviceWorker" in navigator) {
       if(counterfactualMetrics){
         counterfactualMetrics.innerHTML=[
           ["SEÑALES VALIDADAS",number(cf.validated_signals,0)],
+          ["SEGUIMIENTO PENDIENTE",number(cf.awaiting_outcome,0)],
           ["ENTRADAS ALCANZADAS",number(cf.entry_triggered,0)],
           ["SIN ACTIVAR ENTRADA",number(cf.no_entry,0)],
           ["SEGUIMIENTO MANUAL REGISTRADO",number(cf.manual_trade_registered,0)],

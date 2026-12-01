@@ -953,12 +953,16 @@ function render(m,d,err,marketClosed=false){
   const raw=String(
     first(d,["signal","action","recommendation","side"])||"ESPERAR"
   ).toUpperCase();
-  const isBuy=raw.includes("COMPRA")||raw.includes("BUY");
-  const isSell=raw.includes("VENTA")||raw.includes("SELL");
-  const isPre=Boolean(d.pre_signal)&&["BUY","SELL"].includes(String(d.pre_signal_side||"").toUpperCase());
-  const side=isBuy?"BUY":isSell?"SELL":isPre?String(d.pre_signal_side).toUpperCase():null;
-  const confirmed=(isBuy||isSell)&&[d.entry,d.stop_loss,d.take_profit].every(v=>Number.isFinite(Number(v))&&v!==null);
-  const preparing=isPre&&[d.planned_entry,d.planned_stop_loss,d.planned_take_profit].every(v=>Number.isFinite(Number(v))&&v!==null);
+  const rawIsPrealert=raw.startsWith("PREPARAR")||raw.startsWith("PREALERTA");
+  const preSide=String(d.pre_signal_side||(
+    raw.includes("COMPRA")||raw.includes("BUY")?"BUY":"SELL"
+  )).toUpperCase();
+  const isPre=rawIsPrealert||(Boolean(d.pre_signal)&&["BUY","SELL"].includes(preSide));
+  const isBuy=!isPre&&(raw.includes("COMPRA")||raw.includes("BUY"));
+  const isSell=!isPre&&(raw.includes("VENTA")||raw.includes("SELL"));
+  const side=isBuy?"BUY":isSell?"SELL":isPre?preSide:null;
+  const confirmed=!isPre&&(isBuy||isSell)&&[d.entry,d.stop_loss,d.take_profit].every(v=>Number.isFinite(Number(v))&&v!==null);
+  const preparing=isPre&&["BUY","SELL"].includes(preSide)&&[d.planned_entry,d.planned_stop_loss,d.planned_take_profit].every(v=>Number.isFinite(Number(v))&&v!==null);
   const entry=confirmed?d.entry:preparing?d.planned_entry:null;
   const sl=confirmed?d.stop_loss:preparing?d.planned_stop_loss:null;
   const tp=confirmed?d.take_profit:preparing?d.planned_take_profit:null;

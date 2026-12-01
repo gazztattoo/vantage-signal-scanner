@@ -3642,8 +3642,8 @@ def _learning_access_ok():
 
 @app.route("/api/learning/summary", methods=["GET"])
 def learning_summary():
-    if not _learning_access_ok():
-        return jsonify({"error": "Acceso no autorizado."}), 401
+    # This endpoint exposes aggregate TEST learning metrics only; raw cases and
+    # credentials remain server-side. The panel itself is public/read-only.
     if DATA_MODE != "biquote" or not BIQUOTE_RESEARCH_ENABLED:
         return jsonify({
             "available": False,

@@ -3436,6 +3436,39 @@ def push_scan():
                         is_terminal_prealert = direction in (
                             "PREALERTA_CANCELADA", "PREALERTA_EXPIRADA"
                         )
+                        if is_terminal_prealert:
+                            try:
+                                import hashlib
+                                terminal_context = saved_active_context or {}
+                                terminal_side = terminal_context.get("side")
+                                terminal_candle = str(terminal_context.get("candle_time") or candle_time or "")
+                                terminal_type = "CANCELLED" if direction == "PREALERTA_CANCELADA" else "EXPIRED"
+                                terminal_identity = "|".join((symbol, "15min", terminal_candle, terminal_type, str(terminal_side or "NONE")))
+                                terminal_key = hashlib.sha256(terminal_identity.encode("utf-8")).hexdigest()
+                                terminal_snapshot = dict(terminal_context)
+                                terminal_snapshot["candle_time"] = terminal_candle
+                                terminal_snapshot["terminal_reason"] = terminal_prealert_reason
+                                terminal_snapshot["reference_only"] = True
+                                terminal_snapshot["execution_price"] = False
+                                requests.post(
+                                    SUPABASE_URL + "/rest/v1/gss_test_learning_cases",
+                                    params={"on_conflict": "case_key"},
+                                    headers={**supabase_headers(), "Prefer": "resolution=merge-duplicates,return=minimal"},
+                                    json={
+                                        "case_key": terminal_key,
+                                        "symbol": symbol,
+                                        "timeframe": "15min",
+                                        "decision_type": terminal_type,
+                                        "side": terminal_side,
+                                        "strategy_version": os.environ.get("GSS_STRATEGY_VERSION", "gss-test-v1"),
+                                        "data_source": "BIQUOTE_REFERENCE",
+                                        "context": terminal_snapshot,
+                                        "decision_reason": terminal_prealert_reason or direction,
+                                    },
+                                    timeout=5,
+                                )
+                            except Exception:
+                                app.logger.exception("No se pudo guardar el fin de prealerta en memoria TEST.")
                         if not (
                             direction.startswith("PREPARAR_")
                             or direction.startswith("ENTRADA_VALIDADA_")

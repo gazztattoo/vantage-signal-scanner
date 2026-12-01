@@ -110,19 +110,21 @@ class M15LifecycleTests(unittest.TestCase):
         self.assertIn("0,75 ATR", rejected["reason"])
 
     def test_opposing_m30_is_context_only_and_does_not_block_m5(self):
+        ahead_quote = {**QUOTE, "bid": 3613.1, "ask": 3613.3}
         result = evaluate_m15_confirmation(
-            self.context, M5, {**M30, "primary_bias": "BULL"}, QUOTE, now=NOW
+            self.context, M5, {**M30, "primary_bias": "BULL"}, ahead_quote, now=NOW
         )
         self.assertTrue(result["valid"])
         self.assertEqual(result["m30_context_bias"], "BULL")
         self.assertIn("no como veto", result["m30_context_warning"])
 
     def test_missing_or_stale_m30_does_not_block_valid_m5(self):
+        ahead_quote = {**QUOTE, "bid": 3613.1, "ask": 3613.3}
         missing = evaluate_m15_confirmation(
-            self.context, M5, None, QUOTE, now=NOW
+            self.context, M5, None, ahead_quote, now=NOW
         )
         stale = evaluate_m15_confirmation(
-            self.context, M5, {**M30, "candle_age_minutes": 40}, QUOTE, now=NOW
+            self.context, M5, {**M30, "candle_age_minutes": 40}, ahead_quote, now=NOW
         )
         self.assertTrue(missing["valid"])
         self.assertTrue(stale["valid"])

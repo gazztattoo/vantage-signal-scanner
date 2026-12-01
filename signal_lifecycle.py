@@ -195,18 +195,21 @@ def evaluate_m15_confirmation(
     if m5_age < -2 or m5_age > 7:
         return reject("La confirmación M5 está desactualizada.")
 
-    if not isinstance(m30, dict):
-        return reject("Falta el contexto interno M30.")
-    bias = m30.get("primary_bias")
-    allowed_bias = ("BULL", "NEUTRAL") if side == "BUY" else ("BEAR", "NEUTRAL")
-    if bias not in allowed_bias:
-        return reject("El contexto M30 contradice la dirección de M15.")
+    # M30 is contextual only: it must never veto a valid M15 + M5 setup.
+    # Its bias can legitimately lag during intraday reversals, and requiring it
+    # to agree was suppressing valid M5 confirmations. Preserve it as telemetry.
+    m30_bias = m30.get("primary_bias") if isinstance(m30, dict) else None
     try:
-        m30_age = float(m30["candle_age_minutes"])
+        m30_age = float(m30["candle_age_minutes"]) if isinstance(m30, dict) else None
     except (KeyError, TypeError, ValueError):
-        return reject("No se pudo verificar la frescura de M30.")
-    if m30_age < -2 or m30_age > 35:
-        return reject("El contexto M30 está desactualizado.")
+        m30_age = None
+    m30_context_warning = None
+    if not isinstance(m30, dict):
+        m30_context_warning = "M30 no disponible; no bloquea la validación."
+    elif m30_bias not in (("BULL", "NEUTRAL") if side == "BUY" else ("BEAR", "NEUTRAL")):
+        m30_context_warning = "M30 está en sentido contrario; se conserva como contexto, no como veto."
+    elif m30_age is None or m30_age < -2 or m30_age > 35:
+        m30_context_warning = "M30 está desactualizado o sin hora verificable; no bloquea la validación."
 
     if quote.get("accepted") is not True:
         return reject("No hay una cotización de referencia válida.")
@@ -242,4 +245,7 @@ def evaluate_m15_confirmation(
         "drift": drift,
         "validation_window_atr": 0.75,
         "opportunity_candle_time": prealert["candle_time"],
+        "m30_context_bias": m30_bias,
+        "m30_context_age_minutes": m30_age,
+        "m30_context_warning": m30_context_warning,
     }

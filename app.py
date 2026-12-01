@@ -1903,6 +1903,75 @@ def resolve_pending_signal_outcomes(symbol, interval, recent_candles):
 
 
 SIGNAL_CRON_SECRET = os.environ.get("SIGNAL_CRON_SECRET", "")
+GITHUB_OIDC_JWKS_CACHE = {"fetched_at": 0, "keys": []}
+GITHUB_OIDC_JWKS_TTL = 3600
+
+
+def _b64url_decode(value):
+    import base64
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+def verify_github_actions_oidc(token):
+    """Authorize only the scheduled TEST scanner workflow from this repository's main branch."""
+    try:
+        import time as _time
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+        parts = token.split(".")
+        if len(parts) != 3:
+            return False
+        header = json.loads(_b64url_decode(parts[0]))
+        claims = json.loads(_b64url_decode(parts[1]))
+        if header.get("alg") != "RS256" or not header.get("kid"):
+            return False
+
+        now = int(_time.time())
+        if (
+            claims.get("iss") != "https://token.actions.githubusercontent.com"
+            or claims.get("repository") != "gazztattoo/vantage-signal-scanner"
+            or claims.get("ref") != "refs/heads/main"
+            or claims.get("workflow_ref") != "gazztattoo/vantage-signal-scanner/.github/workflows/gedeon-test-scan.yml@refs/heads/main"
+            or claims.get("event_name") not in ("schedule", "workflow_dispatch")
+            or claims.get("aud") != "gedeon-test-scan"
+            or int(claims.get("exp", 0)) < now
+            or int(claims.get("nbf", 0)) > now + 60
+            or int(claims.get("iat", 0)) > now + 60
+        ):
+            return False
+
+        cache = GITHUB_OIDC_JWKS_CACHE
+        if not cache["keys"] or now - cache["fetched_at"] > GITHUB_OIDC_JWKS_TTL:
+            response = requests.get(
+                "https://token.actions.githubusercontent.com/.well-known/jwks",
+                timeout=8,
+            )
+            response.raise_for_status()
+            cache["keys"] = response.json().get("keys", [])
+            cache["fetched_at"] = now
+
+        jwk = next((key for key in cache["keys"] if key.get("kid") == header["kid"]), None)
+        if not jwk or jwk.get("kty") != "RSA" or jwk.get("alg") not in (None, "RS256"):
+            return False
+
+        public_key = rsa.RSAPublicNumbers(
+            int.from_bytes(_b64url_decode(jwk["e"]), "big"),
+            int.from_bytes(_b64url_decode(jwk["n"]), "big"),
+        ).public_key()
+        public_key.verify(
+            _b64url_decode(parts[2]),
+            (parts[0] + "." + parts[1]).encode("ascii"),
+            padding.PKCS1v15(),
+            hashes.SHA256(),
+        )
+        return True
+    except Exception as exc:
+        app.logger.warning("GitHub Actions OIDC authentication failed: %s", type(exc).__name__)
+        return False
+
+
+TEST_PUSH_ALERTS_ENABLED = os.environ.get("TEST_PUSH_ALERTS_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
 TEST_PUSH_ALERTS_ENABLED = os.environ.get("TEST_PUSH_ALERTS_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
 
 
@@ -2192,7 +2261,15 @@ def push_scan():
             "orders_sent": False,
         }), 503
     supplied = request.headers.get("X-Scanner-Cron-Secret", "")
-    if not SIGNAL_CRON_SECRET or not hmac.compare_digest(supplied, SIGNAL_CRON_SECRET):
+    secret_authorized = bool(
+        SIGNAL_CRON_SECRET and hmac.compare_digest(supplied, SIGNAL_CRON_SECRET)
+    )
+    authorization = request.headers.get("Authorization", "")
+    oidc_authorized = (
+        authorization.startswith("Bearer ")
+        and verify_github_actions_oidc(authorization[7:].strip())
+    )
+    if not (secret_authorized or oidc_authorized):
         return jsonify({"error": "No autorizado."}), 401
     # Safety gate: no trading alerts until the live provider has been checked
     # against the user's Vantage MT5 Bid/Ask feed and explicitly enabled in TEST.

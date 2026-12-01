@@ -3767,7 +3767,7 @@ def learning_summary():
         cases_response = requests.get(
             SUPABASE_URL + "/rest/v1/gss_test_learning_cases",
             params={
-                "select": "decision_type,side,timeframe,strategy_version,context,outcome_status,outcome_r,outcome_source,created_at",
+                "select": "decision_type,side,timeframe,strategy_version,context,outcome_status,outcome_r,outcome_source,counterfactual,evaluated_at,created_at",
                 "order": "created_at.desc",
                 "limit": "500",
             },

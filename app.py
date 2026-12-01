@@ -1933,7 +1933,7 @@ def verify_github_actions_oidc(token):
             or claims.get("repository") != "gazztattoo/vantage-signal-scanner"
             or claims.get("ref") != "refs/heads/main"
             or claims.get("workflow_ref") != "gazztattoo/vantage-signal-scanner/.github/workflows/gedeon-test-scan.yml@refs/heads/main"
-            or claims.get("event_name") not in ("schedule", "workflow_dispatch")
+            or claims.get("event_name") not in ("schedule", "workflow_dispatch", "push")
             or claims.get("aud") != "gedeon-test-scan"
             or int(claims.get("exp", 0)) < now
             or int(claims.get("nbf", 0)) > now + 60

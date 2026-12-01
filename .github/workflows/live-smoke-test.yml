@@ -190,7 +190,7 @@ jobs:
           require("const raw=String(" in html, "Live BiQuote signal renderer is missing")
           require("const bias=d.primary_bias" not in html, "Obsolete Vantage-only signal block is still present")
           require("data-follow-trade" in html and "YA TOMÉ LA ENTRADA" in html, "Manual trade tracking start control is missing")
-require("ACTUALIZAR ENTRADA REAL Y SL INICIAL DE MT5" in html, "Actual MT5 entry/initial SL calibration control is missing")
+          require("ACTUALIZAR ENTRADA REAL Y SL INICIAL DE MT5" in html, "Actual MT5 entry/initial SL calibration control is missing")
           require("calibrationStats" not in html and "gedeonEarlyWarning" not in html,
                   "Obsolete manual calibration/duplicate early-warning module is still present")
           bridge = get_json(api + "/api/mt5/status")

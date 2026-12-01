@@ -1321,7 +1321,7 @@ function switchView(name){
   if(name==="performance")loadPerformance();
   if(name==="analysis"){}
   if(name==="lab")loadLabStatus();
-  if(name==="scanner")
+  // Scanner view requires no additional lazy-load action.
 }
 viewButtons.forEach(button=>button.addEventListener("click",()=>switchView(button.dataset.view)));
 const notificationParams=new URLSearchParams(window.location.search);

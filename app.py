@@ -1157,6 +1157,7 @@ def analysis():
             "pre_signal": pre_signal,
             "pre_signal_side": strategy.get("pre_signal_side"),
             "primary_bias": strategy.get("primary_bias"),
+            "recent_impulse_direction": strategy.get("recent_impulse_direction"),
             "mtf": strategy.get("mtf"),
             "regime": strategy.get("regime"),
             "structure": strategy.get("structure"),
@@ -3252,6 +3253,57 @@ def push_scan():
                         })
                         continue
 
+                    # Persist the actually M15→M5 validated decision separately from
+                    # raw timeframe observations; this is the only validated label.
+                    try:
+                        import hashlib
+                        validated_side = "BUY" if trade_direction == "COMPRA" else "SELL"
+                        validated_context = {
+                            "candle_time": data.get("candle_time"),
+                            "primary_bias": data.get("primary_bias"),
+                            "mtf": data.get("mtf") or {},
+                            "regime": data.get("regime"),
+                            "structure": data.get("structure") or {},
+                            "recent_impulse_direction": data.get("recent_impulse_direction"),
+                            "score": data.get("score"),
+                            "buy_score": data.get("buy_score"),
+                            "sell_score": data.get("sell_score"),
+                            "side_diagnostics": data.get("side_diagnostics") or {},
+                            "wait_diagnostics": data.get("wait_diagnostics") or {},
+                            "rsi14": data.get("rsi14"),
+                            "adx14": data.get("adx14"),
+                            "atr14": data.get("atr14"),
+                            "macd_histogram": data.get("macd_histogram"),
+                            "price": data.get("price"),
+                            "entry": data.get("entry"),
+                            "stop_loss": data.get("stop_loss"),
+                            "take_profit": data.get("take_profit"),
+                            "provider": "biquote",
+                            "reference_only": True,
+                            "execution_price": False,
+                        }
+                        validated_identity = str(signal_key) + "|VALIDATED"
+                        validated_case_key = hashlib.sha256(validated_identity.encode("utf-8")).hexdigest()
+                        requests.post(
+                            SUPABASE_URL + "/rest/v1/gss_test_learning_cases",
+                            params={"on_conflict": "case_key"},
+                            headers={**supabase_headers(), "Prefer": "resolution=merge-duplicates,return=minimal"},
+                            json={
+                                "case_key": validated_case_key,
+                                "symbol": symbol,
+                                "timeframe": "15min",
+                                "decision_type": "VALIDATED",
+                                "side": validated_side,
+                                "strategy_version": os.environ.get("GSS_STRATEGY_VERSION", "gss-test-v1"),
+                                "data_source": "BIQUOTE_REFERENCE",
+                                "context": validated_context,
+                                "decision_reason": "Validación M15→M5 confirmada; resultado pendiente.",
+                            },
+                            timeout=5,
+                        )
+                    except Exception:
+                        app.logger.exception("No se pudo guardar la decisión validada en memoria TEST.")
+
                 # Consultar el último estado registrado para este mercado y temporalidad.
                 # Así no se repite una alerta mientras COMPRA/VENTA siga vigente.
                 state_response = requests.get(
@@ -3565,9 +3617,7 @@ def record_gss_learning_observation(response):
         import hashlib
         signal = str(payload.get("signal") or "WAIT").upper()
         pre_signal = bool(payload.get("pre_signal"))
-        decision_type = "PREALERT" if pre_signal else (
-            "VALIDATED" if signal in ("BUY", "SELL") else "OBSERVATION"
-        )
+        decision_type = "PREALERT" if timeframe == "15min" and pre_signal else "OBSERVATION"
         side = (
             str(payload.get("pre_signal_side") or "").upper() if pre_signal
             else signal if signal in ("BUY", "SELL")

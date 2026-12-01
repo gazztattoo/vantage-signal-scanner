@@ -272,7 +272,7 @@ def market_session(symbol, now=None):
 
 
 NEWS_CALENDAR_CACHE = {"stored_at": 0, "payload": None}
-NEWS_CALENDAR_TTL_SECONDS = 900
+NEWS_CALENDAR_TTL_SECONDS = 120
 NEWS_CALENDAR_URL = "https://showmytrades.com/api/public/calendar/v1"
 
 

@@ -1,4 +1,4 @@
-name: Gedeon TEST signal scan
+name: Gedeon TEST signal scan # free GitHub Actions scheduler
 
 on:
   push:

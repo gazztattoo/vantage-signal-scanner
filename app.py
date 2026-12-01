@@ -2072,7 +2072,7 @@ def get_test_active_trade():
             return jsonify({"error":"Activa las notificaciones en este dispositivo antes de registrar una operación."}), 403
         response = requests.get(
             SUPABASE_URL + "/rest/v1/gss_test_active_trades",
-            params={"select":"id,symbol,timeframe,side,entry_price,stop_loss,take_profit,status,created_at,be_alert_sent_at",
+            params={"select":"id,symbol,timeframe,side,entry_price,stop_loss,take_profit,status,created_at,be_alert_sent_at,last_quote_check_at,last_quote_status,last_reference_price,last_adverse_r,monitor_data_issue_alert_sent_at",
                     "owner_endpoint":"eq." + endpoint,
                     "status":"in.(ACTIVE,CLOSE_ALERT_SENT)","order":"created_at.desc","limit":"1"},
             headers=supabase_headers(), timeout=12,
@@ -2080,6 +2080,40 @@ def get_test_active_trade():
         if response.status_code != 200:
             raise RuntimeError("No se pudo consultar el seguimiento.")
         rows = response.json()
+        if rows:
+            trade = rows[0]
+            checked_at = trade.get("last_quote_check_at")
+            checked_age = None
+            if checked_at:
+                try:
+                    checked_age = max(0.0, (datetime.now(timezone.utc) - datetime.fromisoformat(checked_at.replace("Z","+00:00"))).total_seconds())
+                except (TypeError, ValueError):
+                    checked_age = None
+            quote_status = trade.get("last_quote_status")
+            if trade.get("monitor_data_issue_alert_sent_at"):
+                health_status = "CANDLE_DATA_UNAVAILABLE"
+                health_label = "DATOS DE VELAS NO DISPONIBLES"
+            elif quote_status == "fresh_reference_quote" and checked_age is not None and checked_age <= 120:
+                health_status = "REFERENCE_FEED_CURRENT"
+                health_label = "COTIZACIÓN DE REFERENCIA ACTUALIZADA"
+            elif quote_status == "market_closed" and checked_age is not None and checked_age <= 180:
+                health_status = "MARKET_CLOSED"
+                health_label = "MERCADO CERRADO"
+            elif quote_status == "reference_quote_unavailable" and checked_age is not None and checked_age <= 120:
+                health_status = "REFERENCE_FEED_UNAVAILABLE"
+                health_label = "COTIZACIÓN NO DISPONIBLE"
+            else:
+                health_status = "NO_RECENT_REFERENCE_CHECK"
+                health_label = "SIN COMPROBACIÓN RECIENTE"
+            trade["monitor_health"] = {
+                "status": health_status,
+                "label": health_label,
+                "checked_at": checked_at,
+                "age_seconds": round(checked_age,1) if checked_age is not None else None,
+                "reference_price": trade.get("last_reference_price"),
+                "adverse_r": trade.get("last_adverse_r"),
+                "execution_price": False,
+            }
         return jsonify({"active_trade": rows[0] if rows else None})
     except (RuntimeError, requests.RequestException):
         return jsonify({"error":"No se pudo consultar el seguimiento de TEST."}), 502
@@ -2396,6 +2430,28 @@ def _send_test_trade_one_shot(trade, state_column, title, body, event_type, tag,
     return "alert_sent"
 
 
+def _record_test_trade_quote_health(trade, status, reference_price=None, adverse_r=None):
+    """Persist the latest TEST reference-quote check for truthful panel health."""
+    checked_at = datetime.now(timezone.utc).isoformat()
+    payload = {
+        "last_quote_check_at": checked_at,
+        "last_quote_status": status,
+        "last_reference_price": reference_price,
+        "last_adverse_r": adverse_r,
+    }
+    response = requests.patch(
+        SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+        params={"id":"eq."+trade["id"],"status":"eq.ACTIVE"},
+        headers={**supabase_headers(),"Prefer":"return=minimal"},
+        json=payload, timeout=12,
+    )
+    if response.status_code not in (200,204):
+        app.logger.warning("No se pudo guardar estado de cotización TEST trade_id=%s status=%s http=%s",
+                           trade.get("id"), status, response.status_code)
+        return False
+    return True
+
+
 def monitor_test_manual_trades(check_candles=True, check_quotes=True):
     """Cron-side monitor: two consecutive closed-bar reversal confirmations before push."""
     try:
@@ -2416,13 +2472,20 @@ def monitor_test_manual_trades(check_candles=True, check_quotes=True):
                     # Check live reference Bid/Ask on every cron pass. This adds an
                     # intrabar adverse-risk warning; closed-candle reversal checks remain separate.
                     try:
-                        if market_session(trade["symbol"])["open"]:
+                        if not market_session(trade["symbol"])["open"]:
+                            _record_test_trade_quote_health(trade, "market_closed")
+                            quote_monitor_details = {"quote_status":"market_closed"}
+                        else:
                             tick = fetch_biquote_research_tick(trade["symbol"])
                             adverse = _evaluate_adverse_trade_risk(
                                 trade["side"], trade["entry_price"], trade["stop_loss"],
                                 tick.get("bid"), tick.get("ask")
                             )
                             if adverse.get("eligible"):
+                                _record_test_trade_quote_health(
+                                    trade, "fresh_reference_quote",
+                                    adverse["reference_price"], adverse["adverse_r"]
+                                )
                                 quote_monitor_details = {
                                     "quote_status":"fresh_reference_quote",
                                     "reference_price":adverse["reference_price"],
@@ -2515,6 +2578,7 @@ def monitor_test_manual_trades(check_candles=True, check_quotes=True):
                                                     raise
                     except Exception:
                         app.logger.exception("No se pudo evaluar cotización de riesgo TEST trade_id=%s",trade.get("id"))
+                        _record_test_trade_quote_health(trade, "reference_quote_unavailable")
                         quote_monitor_details = {"quote_status":"reference_quote_unavailable"}
                         outcomes.append({"trade_id":trade.get("id"),"status":"reference_quote_unavailable"})
 

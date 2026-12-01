@@ -2101,7 +2101,9 @@ def start_test_trade():
         return jsonify({"error":"Niveles de operación no válidos."}), 400
     if (symbol != "XAU/USD" or timeframe not in ("5min","15min","30min") or side not in ("COMPRA","VENTA")
         or not math.isfinite(entry) or entry <= 0
-        or (sl is not None and (not math.isfinite(sl) or sl <= 0))
+        or sl is None or not math.isfinite(sl) or sl <= 0
+        or (side == "COMPRA" and sl >= entry)
+        or (side == "VENTA" and sl <= entry)
         or (tp is not None and (not math.isfinite(tp) or tp <= 0))):
         return jsonify({"error":"Datos de operación no permitidos o incorrectos."}), 400
     try:
@@ -2162,6 +2164,46 @@ def close_test_trade():
         return jsonify({"error":"No se pudo detener el seguimiento."}), 502
 
 
+def _evaluate_break_even_1r(side, entry_price, stop_loss, bid, ask):
+    """Check +1R using the executable side of a fresh reference quote."""
+    try:
+        entry = float(entry_price)
+        stop = float(stop_loss)
+        bid_price = float(bid)
+        ask_price = float(ask)
+    except (TypeError, ValueError):
+        return {"eligible": False, "reached": False, "reason": "invalid_prices"}
+    if not all(math.isfinite(value) and value > 0 for value in (entry, stop, bid_price, ask_price)):
+        return {"eligible": False, "reached": False, "reason": "invalid_prices"}
+    if ask_price < bid_price:
+        return {"eligible": False, "reached": False, "reason": "invalid_quote"}
+    side = str(side or "").upper()
+    if side == "COMPRA":
+        if stop >= entry:
+            return {"eligible": False, "reached": False, "reason": "stop_not_below_entry"}
+        risk = entry - stop
+        trigger = entry + risk
+        current = bid_price
+        reached = current >= trigger
+    elif side == "VENTA":
+        if stop <= entry:
+            return {"eligible": False, "reached": False, "reason": "stop_not_above_entry"}
+        risk = stop - entry
+        trigger = entry - risk
+        current = ask_price
+        reached = current <= trigger
+    else:
+        return {"eligible": False, "reached": False, "reason": "invalid_side"}
+    return {
+        "eligible": True,
+        "reached": bool(reached),
+        "risk_distance": risk,
+        "trigger_price": trigger,
+        "reference_price": current,
+        "risk_multiple": (abs(current - entry) / risk) if risk else 0.0,
+    }
+
+
 def _evaluate_manual_reversal_candle(side, candles, atr_value, rsi_value, adx_value, hist):
     """Pure TEST monitor rule: one decisive closed candle is a warning; two confirm."""
     if side not in ("COMPRA", "VENTA") or len(candles) < 11:
@@ -2198,7 +2240,7 @@ def monitor_test_manual_trades():
     try:
         active = requests.get(
             SUPABASE_URL + "/rest/v1/gss_test_active_trades",
-            params={"select":"id,owner_endpoint,symbol,timeframe,side,entry_price,status,last_checked_candle_time,reversal_confirmations,reversal_warning_sent_at",
+            params={"select":"id,owner_endpoint,symbol,timeframe,side,entry_price,stop_loss,status,last_checked_candle_time,reversal_confirmations,reversal_warning_sent_at,be_alert_sent_at",
                     "status":"eq.ACTIVE","limit":"100"},
             headers=supabase_headers(), timeout=15,
         )
@@ -2208,6 +2250,66 @@ def monitor_test_manual_trades():
         for trade in active.json():
             interval = trade["timeframe"]
             try:
+                # One-shot +1R alert. BiQuote is reference-only; user verifies the
+                # actual fill and net break-even level in Vantage MT5.
+                if not trade.get("be_alert_sent_at") and trade.get("stop_loss") is not None:
+                    try:
+                        if market_session(trade["symbol"])["open"]:
+                            tick = fetch_biquote_research_tick(trade["symbol"])
+                            be_check = _evaluate_break_even_1r(
+                                trade["side"], trade["entry_price"], trade["stop_loss"],
+                                tick.get("bid"), tick.get("ask")
+                            )
+                            if be_check.get("eligible") and be_check.get("reached"):
+                                claimed_at = datetime.now(timezone.utc).isoformat()
+                                claim = requests.patch(
+                                    SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+                                    params={"id":"eq."+trade["id"],"status":"eq.ACTIVE","be_alert_sent_at":"is.null"},
+                                    headers={**supabase_headers(),"Prefer":"return=representation"},
+                                    json={"be_alert_sent_at":claimed_at},
+                                    timeout=12,
+                                )
+                                if claim.status_code != 200:
+                                    outcomes.append({"trade_id":trade["id"],"status":"be_alert_claim_error"})
+                                elif claim.json():
+                                    subscription = _test_registered_subscription(trade["owner_endpoint"])
+                                    if not subscription:
+                                        requests.patch(
+                                            SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+                                            params={"id":"eq."+trade["id"],"be_alert_sent_at":"eq."+claimed_at},
+                                            headers={**supabase_headers(),"Prefer":"return=minimal"},
+                                            json={"be_alert_sent_at":None}, timeout=12,
+                                        )
+                                        outcomes.append({"trade_id":trade["id"],"status":"device_subscription_missing","stage":"break_even"})
+                                    else:
+                                        try:
+                                            send_web_push(subscription,{
+                                                "title":"🟢 +1R ALCANZADO · REVISA BREAK EVEN",
+                                                "body":f"XAU/USD · {trade['side']} en seguimiento {interval}. BiQuote de referencia alcanzó +1R (nivel orientativo {be_check['trigger_price']:.3f}). Verifica tu precio real y costes en Vantage MT5; si procede, considera ajustar el SL a BE neto. Gedeón no modifica órdenes.",
+                                                "tag":"gss-break-even-1r-"+trade["id"],
+                                                "url":"https://global-signal-push-test-panel.onrender.com/panel_escaner_vantage.html?view=scanner&trade_tracking=1",
+                                                "data":{"event_type":"BREAK_EVEN_1R","trade_id":trade["id"],"symbol":"XAU/USD",
+                                                        "timeframe":interval,"side":trade["side"],"entry_price":trade["entry_price"],
+                                                        "initial_stop_loss":trade["stop_loss"],"trigger_price":be_check["trigger_price"],
+                                                        "reference_price":be_check["reference_price"],"risk_multiple":1,
+                                                        "provider":"biquote","execution_price":False,"orders_sent":False}
+                                            })
+                                            outcomes.append({"trade_id":trade["id"],"status":"break_even_1r_alert_sent","trigger_price":be_check["trigger_price"]})
+                                        except Exception as exc:
+                                            if _push_subscription_is_stale(exc):
+                                                _remove_push_subscription(trade["owner_endpoint"])
+                                                outcomes.append({"trade_id":trade["id"],"status":"device_subscription_stale","stage":"break_even"})
+                                            else:
+                                                requests.patch(
+                                                    SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+                                                    params={"id":"eq."+trade["id"],"be_alert_sent_at":"eq."+claimed_at},
+                                                    headers={**supabase_headers(),"Prefer":"return=minimal"},
+                                                    json={"be_alert_sent_at":None}, timeout=12,
+                                                )
+                                                raise
+                    except Exception:
+                        app.logger.exception("No se pudo evaluar la alerta +1R TEST trade_id=%s",trade.get("id"))
+                        outcomes.append({"trade_id":trade.get("id"),"status":"break_even_check_error"})
                 with app.test_client() as client:
                     token = access_serializer().dumps({"access":True})
                     response = client.get("/api/analysis",
@@ -2343,6 +2445,7 @@ def push_scan():
     # Safety gate: no trading alerts until the live provider has been checked
     # against the user's Vantage MT5 Bid/Ask feed and explicitly enabled in TEST.
     if not TEST_PUSH_ALERTS_ENABLED:
+        trade_monitor_results = monitor_test_manual_trades()
         return jsonify({
             "ok": True,
             "status": "push_alerts_paused",
@@ -2350,6 +2453,7 @@ def push_scan():
             "signals_activated": False,
             "orders_sent": False,
             "alerts_sent": 0,
+            "trade_monitor": trade_monitor_results,
         }), 200
 
     scan_started_at = datetime.now(timezone.utc).isoformat()

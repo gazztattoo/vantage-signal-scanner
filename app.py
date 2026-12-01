@@ -596,7 +596,7 @@ def fetch_biquote_research_ohlc(symbol, interval):
         payload,
         symbol=symbol,
         interval=interval,
-        max_last_closed_age_minutes=(BIQUOTE_INTERVAL_MINUTES[interval] * 2 + 2),
+        max_last_closed_age_minutes=(BIQUOTE_INTERVAL_MINUTES[interval] + 3),
     )
     if not normalized.get("accepted"):
         reason = normalized.get("reason", "Datos BiQuote rechazados.")
@@ -604,7 +604,7 @@ def fetch_biquote_research_ohlc(symbol, interval):
         if age is not None:
             reason = (
                 f"{reason} interval={interval} age_minutes={age} "
-                f"max_age_minutes={BIQUOTE_INTERVAL_MINUTES[interval] * 2 + 2}"
+                f"max_age_minutes={BIQUOTE_INTERVAL_MINUTES[interval] + 3}"
             )
         app.logger.warning(
             "BiQuote OHLC rejected symbol=%s interval=%s reason=%s age_minutes=%s last_closed_open_time=%s",
@@ -2284,12 +2284,124 @@ def _evaluate_manual_reversal_candle(side, candles, atr_value, rsi_value, adx_va
         return {"qualifies": False, "reason": "invalid_candle_data"}
 
 
+
+def _evaluate_adverse_trade_risk(side, entry_price, stop_loss, bid, ask):
+    """Measure adverse movement against initial risk using the correct quote side."""
+    try:
+        entry, stop, bid_price, ask_price = map(float, (entry_price, stop_loss, bid, ask))
+    except (TypeError, ValueError):
+        return {"eligible": False, "reason": "invalid_prices"}
+    if not all(math.isfinite(v) and v > 0 for v in (entry, stop, bid_price, ask_price)):
+        return {"eligible": False, "reason": "invalid_prices"}
+    if ask_price < bid_price:
+        return {"eligible": False, "reason": "invalid_quote"}
+    side = str(side or "").upper()
+    if side == "COMPRA":
+        if stop >= entry:
+            return {"eligible": False, "reason": "stop_not_below_entry"}
+        risk = entry - stop
+        current = bid_price
+        adverse_distance = max(entry - current, 0.0)
+        stop_distance = max(current - stop, 0.0)
+    elif side == "VENTA":
+        if stop <= entry:
+            return {"eligible": False, "reason": "stop_not_above_entry"}
+        risk = stop - entry
+        current = ask_price
+        adverse_distance = max(current - entry, 0.0)
+        stop_distance = max(stop - current, 0.0)
+    else:
+        return {"eligible": False, "reason": "invalid_side"}
+    adverse_r = adverse_distance / risk if risk else 0.0
+    return {
+        "eligible": True,
+        "reference_price": current,
+        "risk_distance": risk,
+        "adverse_distance": adverse_distance,
+        "adverse_r": adverse_r,
+        "distance_to_stop": stop_distance,
+        "early_warning": adverse_r >= 0.25,
+        "sl_proximity": adverse_r >= 0.75,
+        "reference_crossed_stop": adverse_r >= 1.0,
+    }
+
+
+def _send_test_trade_one_shot(trade, state_column, title, body, event_type, tag, extra_data=None):
+    """Atomically claim and send one TEST push per trade/event; never sends orders."""
+    allowed_columns = {
+        "adverse_warning_sent_at",
+        "sl_proximity_alert_sent_at",
+        "monitor_data_issue_alert_sent_at",
+    }
+    if state_column not in allowed_columns:
+        return "invalid_state_column"
+    claimed_at = datetime.now(timezone.utc).isoformat()
+    claim = requests.patch(
+        SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+        params={"id":"eq."+trade["id"], "status":"eq.ACTIVE", state_column:"is.null"},
+        headers={**supabase_headers(), "Prefer":"return=representation"},
+        json={state_column:claimed_at},
+        timeout=12,
+    )
+    if claim.status_code not in (200, 204):
+        return "alert_claim_error"
+    claimed_rows = claim.json() if claim.status_code == 200 else []
+    if not claimed_rows:
+        return "already_sent_or_trade_inactive"
+    subscription = _test_registered_subscription(trade["owner_endpoint"])
+    if not subscription:
+        requests.patch(
+            SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+            params={"id":"eq."+trade["id"], state_column:"eq."+claimed_at},
+            headers={**supabase_headers(), "Prefer":"return=minimal"},
+            json={state_column:None}, timeout=12,
+        )
+        return "device_subscription_missing"
+    payload = {
+        "title": title,
+        "body": body,
+        "tag": tag + "-" + trade["id"],
+        "url": "https://global-signal-push-test-panel.onrender.com/panel_escaner_vantage.html?view=scanner&trade_tracking=1",
+        "data": {
+            "event_type": event_type,
+            "trade_id": trade["id"],
+            "symbol": trade["symbol"],
+            "timeframe": trade["timeframe"],
+            "side": trade["side"],
+            "provider": "biquote",
+            "execution_price": False,
+            "orders_sent": False,
+            **(extra_data or {}),
+        },
+    }
+    try:
+        send_web_push(subscription, payload)
+    except Exception as exc:
+        if _push_subscription_is_stale(exc):
+            _remove_push_subscription(trade["owner_endpoint"])
+            requests.patch(
+                SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+                params={"id":"eq."+trade["id"], state_column:"eq."+claimed_at},
+                headers={**supabase_headers(), "Prefer":"return=minimal"},
+                json={state_column:None}, timeout=12,
+            )
+            return "device_subscription_stale"
+        requests.patch(
+            SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+            params={"id":"eq."+trade["id"], state_column:"eq."+claimed_at},
+            headers={**supabase_headers(), "Prefer":"return=minimal"},
+            json={state_column:None}, timeout=12,
+        )
+        raise
+    return "alert_sent"
+
+
 def monitor_test_manual_trades():
     """Cron-side monitor: two consecutive closed-bar reversal confirmations before push."""
     try:
         active = requests.get(
             SUPABASE_URL + "/rest/v1/gss_test_active_trades",
-            params={"select":"id,owner_endpoint,symbol,timeframe,side,entry_price,stop_loss,status,last_checked_candle_time,reversal_confirmations,reversal_warning_sent_at,be_alert_sent_at",
+            params={"select":"id,owner_endpoint,symbol,timeframe,side,entry_price,stop_loss,status,last_checked_candle_time,reversal_confirmations,reversal_warning_sent_at,be_alert_sent_at,adverse_warning_sent_at,sl_proximity_alert_sent_at,monitor_data_issue_alert_sent_at",
                     "status":"eq.ACTIVE","limit":"100"},
             headers=supabase_headers(), timeout=15,
         )
@@ -2299,12 +2411,47 @@ def monitor_test_manual_trades():
         for trade in active.json():
             interval = trade["timeframe"]
             try:
-                # One-shot +1R alert. BiQuote is reference-only; user verifies the
-                # actual fill and net break-even level in Vantage MT5.
-                if not trade.get("be_alert_sent_at") and trade.get("stop_loss") is not None:
-                    try:
-                        if market_session(trade["symbol"])["open"]:
-                            tick = fetch_biquote_research_tick(trade["symbol"])
+                # Check live reference Bid/Ask on every cron pass. This adds an
+                # intrabar adverse-risk warning; closed-candle reversal checks remain separate.
+                try:
+                    if market_session(trade["symbol"])["open"]:
+                        tick = fetch_biquote_research_tick(trade["symbol"])
+                        adverse = _evaluate_adverse_trade_risk(
+                            trade["side"], trade["entry_price"], trade["stop_loss"],
+                            tick.get("bid"), tick.get("ask")
+                        )
+                        if adverse.get("eligible"):
+                            if adverse.get("early_warning") and not trade.get("adverse_warning_sent_at"):
+                                risk_r = adverse["adverse_r"]
+                                alert_status = _send_test_trade_one_shot(
+                                    trade, "adverse_warning_sent_at",
+                                    "⚠️ OPERACIÓN EN CONTRA · REVISA MT5",
+                                    f"XAU/USD · {trade['side']} {interval}. BiQuote de referencia muestra un movimiento adverso de {risk_r:.2f}R desde la entrada. Revisa el riesgo y el SL directamente en Vantage MT5. No es precio de ejecución.",
+                                    "ADVERSE_MOVE_025R", "gss-adverse-warning",
+                                    {"reference_price":adverse["reference_price"],"adverse_r":risk_r,
+                                     "entry_price":trade["entry_price"],"stop_loss":trade["stop_loss"]}
+                                )
+                                outcomes.append({"trade_id":trade["id"],"status":alert_status,"stage":"adverse_025r"})
+                            if adverse.get("sl_proximity") and not trade.get("sl_proximity_alert_sent_at"):
+                                crossed = adverse.get("reference_crossed_stop")
+                                title = "🚨 REFERENCIA SUPERÓ EL NIVEL SL · VERIFICA MT5" if crossed else "🔴 PRECIO CERCA DEL SL · REVISA MT5"
+                                body = (
+                                    f"XAU/USD · {trade['side']} {interval}. La cotización BiQuote de referencia "
+                                    f"{'ha superado' if crossed else 'está cerca de'} tu nivel SL ({float(trade['stop_loss']):.3f}). "
+                                    "Comprueba inmediatamente el estado real de la operación en Vantage MT5. "
+                                    "Gedeón no puede confirmar ejecución ni modificar órdenes."
+                                )
+                                alert_status = _send_test_trade_one_shot(
+                                    trade, "sl_proximity_alert_sent_at", title, body,
+                                    "SL_PROXIMITY_REFERENCE", "gss-sl-proximity",
+                                    {"reference_price":adverse["reference_price"],
+                                     "adverse_r":adverse["adverse_r"],
+                                     "distance_to_stop":adverse["distance_to_stop"],
+                                     "reference_crossed_stop":crossed,
+                                     "stop_loss":trade["stop_loss"]}
+                                )
+                                outcomes.append({"trade_id":trade["id"],"status":alert_status,"stage":"sl_proximity"})
+                        if not trade.get("be_alert_sent_at") and trade.get("stop_loss") is not None:
                             be_check = _evaluate_break_even_1r(
                                 trade["side"], trade["entry_price"], trade["stop_loss"],
                                 tick.get("bid"), tick.get("ask")
@@ -2356,25 +2503,52 @@ def monitor_test_manual_trades():
                                                     json={"be_alert_sent_at":None}, timeout=12,
                                                 )
                                                 raise
-                    except Exception:
-                        app.logger.exception("No se pudo evaluar la alerta +1R TEST trade_id=%s",trade.get("id"))
-                        outcomes.append({"trade_id":trade.get("id"),"status":"break_even_check_error"})
+                except Exception:
+                    app.logger.exception("No se pudo evaluar cotización de riesgo TEST trade_id=%s",trade.get("id"))
+                    outcomes.append({"trade_id":trade.get("id"),"status":"reference_quote_unavailable"})
+
                 with app.test_client() as client:
                     token = access_serializer().dumps({"access":True})
                     response = client.get("/api/analysis",
                         query_string={"symbol":"XAU/USD","interval":interval},
                         headers={"Authorization":"Bearer "+token})
                 if response.status_code != 200:
-                    outcomes.append({"trade_id":trade["id"],"status":"analysis_unavailable"})
+                    issue_status = _send_test_trade_one_shot(
+                        trade, "monitor_data_issue_alert_sent_at",
+                        "⚠️ SEGUIMIENTO SIN DATOS · REVISA MT5",
+                        "Gedeón no pudo obtener velas recientes para vigilar esta operación. El seguimiento automático no está garantizado; comprueba MT5 directamente.",
+                        "MONITOR_DATA_UNAVAILABLE", "gss-monitor-data-issue"
+                    )
+                    outcomes.append({"trade_id":trade["id"],"status":"analysis_unavailable","alert":issue_status})
                     continue
                 data = response.get_json() or {}
                 candles = data.get("recent_candles") or []
-                if len(candles) < 15:
-                    outcomes.append({"trade_id":trade["id"],"status":"insufficient_candles"})
-                    continue
                 candle_time = str(data.get("candle_time") or "")
-                if not candle_time or candle_time == trade.get("last_checked_candle_time"):
-                    outcomes.append({"trade_id":trade["id"],"status":"same_closed_candle"})
+                try:
+                    candle_age = float(data.get("candle_age_minutes"))
+                except (TypeError, ValueError):
+                    candle_age = float("inf")
+                timeframe_minutes = {"5min":5,"15min":15,"30min":30}.get(interval)
+                max_monitor_age = (timeframe_minutes + 3) if timeframe_minutes else 0
+                if len(candles) < 15 or not candle_time or candle_age > max_monitor_age:
+                    issue_status = _send_test_trade_one_shot(
+                        trade, "monitor_data_issue_alert_sent_at",
+                        "⚠️ VELAS DESACTUALIZADAS · REVISA MT5",
+                        f"Gedeón no recibió velas M15/M5 recientes para el seguimiento (edad informada: {candle_age:.1f} min). No confíes en la vigilancia automática hasta recuperar datos frescos.",
+                        "MONITOR_DATA_STALE", "gss-monitor-data-stale",
+                        {"candle_age_minutes":candle_age,"candle_time":candle_time}
+                    )
+                    outcomes.append({"trade_id":trade["id"],"status":"stale_or_insufficient_candles","alert":issue_status,"candle_age_minutes":candle_age})
+                    continue
+                if trade.get("monitor_data_issue_alert_sent_at"):
+                    requests.patch(
+                        SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+                        params={"id":"eq."+trade["id"],"status":"eq.ACTIVE"},
+                        headers={**supabase_headers(),"Prefer":"return=minimal"},
+                        json={"monitor_data_issue_alert_sent_at":None}, timeout=12,
+                    )
+                if candle_time == trade.get("last_checked_candle_time"):
+                    outcomes.append({"trade_id":trade["id"],"status":"same_closed_candle","candle_age_minutes":candle_age})
                     continue
                 # Require a decisive close beyond the previous 10-bar swing,
                 # a large opposite candle body, and opposite momentum.

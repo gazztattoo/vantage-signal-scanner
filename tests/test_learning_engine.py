@@ -32,3 +32,19 @@ def test_learning_summary_discovers_only_repeated_evidence():
     assert report["patterns"]
     assert all(item["sample_count"] >= 20 for item in report["patterns"])
     assert report["automatic_strategy_changes"] is False
+
+
+def test_learning_summary_keeps_legacy_results_out_of_current_version():
+    cases = [
+        {"strategy_version": "legacy-unversioned", "decision_type": "VALIDATED",
+         "outcome_status": "LOSS", "outcome_r": -1, "outcome_source": "USER_CONFIRMED",
+         "context": {"regime": "TREND"}},
+        {"strategy_version": "current-v2", "decision_type": "OBSERVATION",
+         "outcome_status": "PENDING", "context": {"regime": "TREND"}},
+    ]
+    report = build_learning_summary(cases, strategy_version="current-v2")
+    assert report["cases_studied"] == 1
+    assert report["resolved_verified"] == 0
+    assert report["legacy_cases_studied"] == 1
+    assert report["legacy_verified_outcomes"] == 1
+    assert report["legacy_verified_losses"] == 1

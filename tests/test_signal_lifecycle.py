@@ -101,10 +101,11 @@ class M15LifecycleTests(unittest.TestCase):
 
     def test_early_m5_structure_uses_same_075_atr_prealert_window(self):
         near_limit = {**M5_EARLY, "structure": {"near_direction": "SELL", "distance_atr": 0.70}}
-        accepted = evaluate_m15_confirmation(self.context, near_limit, M30, QUOTE, now=NOW)
+        ahead_quote = {**QUOTE, "bid": 3614.0, "ask": 3614.2}
+        accepted = evaluate_m15_confirmation(self.context, near_limit, M30, ahead_quote, now=NOW)
         self.assertTrue(accepted["valid"])
         outside_limit = {**M5_EARLY, "structure": {"near_direction": "SELL", "distance_atr": 0.80}}
-        rejected = evaluate_m15_confirmation(self.context, outside_limit, M30, QUOTE, now=NOW)
+        rejected = evaluate_m15_confirmation(self.context, outside_limit, M30, ahead_quote, now=NOW)
         self.assertFalse(rejected["valid"])
         self.assertIn("0,75 ATR", rejected["reason"])
 

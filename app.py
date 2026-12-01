@@ -2508,7 +2508,7 @@ def monitor_test_manual_trades(check_candles=True, check_quotes=True):
                         app.logger.exception("No se pudo evaluar cotización de riesgo TEST trade_id=%s",trade.get("id"))
                         outcomes.append({"trade_id":trade.get("id"),"status":"reference_quote_unavailable"})
     
-                    if not check_candles:
+                if not check_candles:
                     outcomes.append({"trade_id":trade["id"],"status":"quote_monitor_only"})
                     continue
 

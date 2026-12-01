@@ -205,6 +205,55 @@ def build_learning_summary(
             "status": "CANDIDATE" if n >= MIN_PATTERN_SAMPLE and lower >= 0.35 else "OBSERVING",
         })
 
+    counterfactual_cases = [
+        row for row in active_cases
+        if row.get("decision_type") == "VALIDATED"
+        and isinstance(row.get("counterfactual"), dict)
+        and row["counterfactual"].get("status") in ("TP", "SL", "NO_ENTRY", "EXPIRED", "AMBIGUOUS")
+    ]
+    counterfactual_filled = [
+        row for row in counterfactual_cases
+        if row["counterfactual"].get("entry_triggered") is True
+    ]
+    counterfactual_closed = [
+        row for row in counterfactual_filled
+        if row["counterfactual"].get("status") in ("TP", "SL")
+    ]
+    cf_wins = sum(row["counterfactual"].get("status") == "TP" for row in counterfactual_closed)
+    cf_losses = sum(row["counterfactual"].get("status") == "SL" for row in counterfactual_closed)
+    cf_r = [
+        float(row["counterfactual"]["result_r"])
+        for row in counterfactual_closed
+        if row["counterfactual"].get("result_r") is not None
+    ]
+    cf_buckets: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for case in counterfactual_closed:
+        for dimension, getter in dimensions:
+            value = getter(case)
+            if value is not None and str(value) not in ("", "None", "INSUFFICIENT"):
+                cf_buckets[(dimension, str(value))].append(case)
+    cf_patterns = []
+    for (dimension, value), rows in cf_buckets.items():
+        n = len(rows)
+        if n < MIN_PATTERN_SAMPLE:
+            continue
+        w = sum(row["counterfactual"].get("status") == "TP" for row in rows)
+        rs = [float(row["counterfactual"]["result_r"]) for row in rows
+              if row["counterfactual"].get("result_r") is not None]
+        p = w / n
+        z = 1.96
+        denom = 1 + z*z/n
+        center = p + z*z/(2*n)
+        margin = z * sqrt((p*(1-p) + z*z/(4*n))/n)
+        lower = (center - margin) / denom
+        cf_patterns.append({
+            "dimension": dimension, "value": value, "sample_count": n,
+            "wins": w, "losses": n-w, "win_rate": round(p, 4),
+            "wilson_95_lower": round(lower, 4),
+            "average_r": round(sum(rs)/len(rs), 4) if rs else None,
+            "status": "CANDIDATE" if lower >= 0.35 else "OBSERVING",
+        })
+
     return {
         "cases_studied": len(active_cases),
         "legacy_cases_studied": len(legacy_cases),
@@ -216,6 +265,20 @@ def build_learning_summary(
         "win_rate": round(wins / len(resolved), 4) if resolved else None,
         "average_r": round(avg_r, 4) if avg_r is not None else None,
         "decision_counts": dict(decision_counts),
+        "counterfactual": {
+            "validated_signals": sum(row.get("decision_type") == "VALIDATED" for row in active_cases),
+            "evaluated": len(counterfactual_cases),
+            "entry_triggered": len(counterfactual_filled),
+            "no_entry": sum(row["counterfactual"].get("status") == "NO_ENTRY" for row in counterfactual_cases),
+            "ambiguous": sum(row["counterfactual"].get("status") == "AMBIGUOUS" for row in counterfactual_cases),
+            "expired": sum(row["counterfactual"].get("status") == "EXPIRED" for row in counterfactual_cases),
+            "wins": cf_wins,
+            "losses": cf_losses,
+            "win_rate": round(cf_wins / len(counterfactual_closed), 4) if counterfactual_closed else None,
+            "average_r": round(sum(cf_r) / len(cf_r), 4) if cf_r else None,
+            "patterns": sorted(cf_patterns, key=lambda x: (x["sample_count"], x["average_r"] or -999), reverse=True)[:12],
+            "label": "ESTIMACIÓN CONTRAFACTUAL POR VELAS · NO ES RESULTADO DE UNA OPERACIÓN REAL",
+        },
         "patterns": sorted(discovered, key=lambda x: (x["sample_count"], x["average_r"] or -999), reverse=True)[:12],
         "stored_patterns": patterns[:12],
         "minimum_pattern_sample": MIN_PATTERN_SAMPLE,

@@ -2581,10 +2581,63 @@ def push_scan():
                         m15_prealert_context, data, m30_context, quote_check
                     )
                     if not confirmation.get("valid"):
+                        # TEST-only evidence: expose the exact M5/M30/quote inputs
+                        # that caused the lifecycle rejection. No strategy gates,
+                        # levels, or production services are changed by diagnostics.
+                        structure = data.get("structure") if isinstance(data.get("structure"), dict) else {}
+                        quote_age = quote_check.get("quote_age_seconds")
+                        try:
+                            quote_age = float(quote_age) if quote_age is not None else None
+                        except (TypeError, ValueError):
+                            quote_age = None
+                        try:
+                            m5_age = float(data.get("candle_age_minutes"))
+                        except (TypeError, ValueError):
+                            m5_age = None
+                        m30_diagnostics = {}
+                        if isinstance(m30_context, dict):
+                            m30_diagnostics = {
+                                "primary_bias": m30_context.get("primary_bias"),
+                                "candle_age_minutes": m30_context.get("candle_age_minutes"),
+                                "mtf": m30_context.get("mtf"),
+                            }
                         results.append({
                             "symbol": symbol, "interval": "5min",
                             "status": "internal_m5_waiting_or_late",
                             "reason": confirmation.get("reason"),
+                            "diagnostics": {
+                                "m15_side": m15_prealert_context.get("side"),
+                                "m15_entry": m15_prealert_context.get("entry"),
+                                "m15_age_minutes": m15_prealert_context.get("age_minutes"),
+                                "m5": {
+                                    "signal": data.get("signal"),
+                                    "pre_signal": data.get("pre_signal"),
+                                    "pre_signal_side": data.get("pre_signal_side"),
+                                    "primary_bias": data.get("primary_bias"),
+                                    "score": data.get("score"),
+                                    "score_max": data.get("score_max"),
+                                    "structure": {
+                                        "type": structure.get("type"),
+                                        "direction": structure.get("direction"),
+                                        "near_direction": structure.get("near_direction"),
+                                        "distance_atr": structure.get("distance_atr"),
+                                    },
+                                    "structure_trigger": data.get("structure_trigger"),
+                                    "candle_age_minutes": m5_age,
+                                    "status_code": data.get("status_code"),
+                                    "confirmation_missing": data.get("confirmation_missing"),
+                                    "wait_diagnostics": data.get("wait_diagnostics"),
+                                    "side_diagnostics": data.get("side_diagnostics"),
+                                },
+                                "m30": m30_diagnostics,
+                                "quote": {
+                                    "accepted": quote_check.get("accepted"),
+                                    "quote_age_seconds": quote_age,
+                                    "bid": quote_check.get("bid"),
+                                    "ask": quote_check.get("ask"),
+                                    "provider": quote_check.get("provider"),
+                                },
+                            },
                         })
                         continue
 

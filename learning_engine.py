@@ -268,6 +268,7 @@ def build_learning_summary(
         "counterfactual": {
             "validated_signals": sum(row.get("decision_type") == "VALIDATED" for row in active_cases),
             "evaluated": len(counterfactual_cases),
+            "awaiting_outcome": max(0, sum(row.get("decision_type") == "VALIDATED" for row in active_cases) - len(counterfactual_cases)),
             "entry_triggered": len(counterfactual_filled),
             "manual_trade_registered": sum(row["counterfactual"].get("manual_trade_tracking") == "REGISTERED" for row in counterfactual_cases),
             "manual_trade_not_registered": sum(row["counterfactual"].get("manual_trade_tracking") == "NOT_REGISTERED" for row in counterfactual_cases),

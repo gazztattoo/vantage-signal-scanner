@@ -1783,25 +1783,79 @@ if ("serviceWorker" in navigator) {
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.0/signalr.min.js"></script>
 <script>
-/* Gold macro calendar and broker session schedule. */
+/* Gold macro calendar: live refresh, explicit freshness and honest stale-state handling. */
 (()=>{
   const status=document.getElementById("goldNewsStatus");
   const session=document.getElementById("goldSessionStatus");
   const events=document.getElementById("goldNewsEvents");
   if(!status||!session||!events)return;
   const fmt=stamp=>new Date(stamp).toLocaleString("es-ES",{timeZone:"Europe/Madrid",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false});
+  const escapeText=value=>String(value??"");
+  function renderEvents(list){
+    events.replaceChildren();
+    if(!Array.isArray(list)||!list.length){
+      const empty=document.createElement("div");
+      empty.className="news-empty";
+      empty.textContent="No hay eventos USD próximos devueltos por el calendario.";
+      events.appendChild(empty);
+      return;
+    }
+    list.slice(0,12).forEach(item=>{
+      const card=document.createElement("div");
+      card.className="news-event";
+      const title=document.createElement("strong");
+      title.textContent=escapeText(item.title||"Evento económico");
+      const meta=document.createElement("div");
+      meta.className="news-event-meta";
+      const mins=Number(item.minutes_until);
+      const when=Number.isFinite(mins)?(mins<0?"Hace "+Math.abs(mins)+" min":mins===0?"Ahora":"En "+mins+" min"):"Hora no disponible";
+      meta.textContent=[String(item.currency||"USD"),String(item.impact||"impacto no indicado").toUpperCase(),fmt(item.time),when].join(" · ");
+      card.append(title,meta);
+      if(item.actual!==null&&item.actual!==undefined&&item.actual!==""){
+        const actual=document.createElement("div");
+        actual.className="news-event-meta";
+        actual.textContent="Dato publicado: "+escapeText(item.actual);
+        card.appendChild(actual);
+      }
+      events.appendChild(card);
+    });
+  }
   async function update(){
     try{
-      const response=await fetch(window.API_BASE+"/api/market-status",{cache:"no-store"});
-      if(!response.ok)throw Error("No se pudo consultar el calendario");
-      const data=await response.json();
-      const gold=data.markets?.["XAU/USD"]||{};
-      status.textContent="CALENDARIO ECONÓMICO NO CONECTADO EN TEST · SIN EVENTOS VERIFICADOS";
-      session.textContent="XAU/USD · "+(gold.status||"ESTADO NO DISPONIBLE")+" · "+(gold.reason||"Datos de prueba; no representa el horario real del mercado.");
-      events.textContent="La agenda macroeconómica no está conectada en este entorno de pruebas.";
+      const [calendarResult,marketResult]=await Promise.allSettled([
+        fetch(window.API_BASE+"/api/news/calendar",{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("Calendario HTTP "+r.status);return r.json();}),
+        fetch(window.API_BASE+"/api/market-status",{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("Estado de mercado HTTP "+r.status);return r.json();})
+      ]);
+      if(calendarResult.status==="fulfilled"){
+        const data=calendarResult.value;
+        const valid=data.available===true&&!data.stale;
+        const fetched=data.fetched_at?fmt(data.fetched_at):"hora no disponible";
+        if(valid){
+          const active=Array.isArray(data.active_high_impact_events)?data.active_high_impact_events:[];
+          status.textContent=(active.length?"⚠ NOTICIA USD DE ALTO IMPACTO EN VENTANA · ":"CALENDARIO ECONÓMICO ACTUALIZADO · ")+fetched+" · "+(data.cache_hit?"caché vigente":"consulta nueva");
+          if(active.length)status.textContent+=" · "+active.map(e=>e.title).join(", ");
+          renderEvents(data.events||[]);
+        }else{
+          status.textContent="NOTICIAS SIN VERIFICAR · "+(data.warning||"Calendario desactualizado o no disponible");
+          renderEvents([]);
+        }
+      }else{
+        status.textContent="NOTICIAS NO DISPONIBLES · NO SE PUEDE CONFIRMAR EL CALENDARIO";
+        renderEvents([]);
+      }
+      if(marketResult.status==="fulfilled"){
+        const gold=marketResult.value.markets?.["XAU/USD"]||{};
+        session.textContent="XAU/USD · "+(gold.status||"ESTADO NO DISPONIBLE")+" · "+(gold.reason||"Horario orientativo; confirma condiciones con tu bróker.");
+      }else{
+        session.textContent="Horario del mercado no disponible.";
+      }
       const liquidity=document.getElementById("goldLiquiditySessions");
-      if(liquidity)liquidity.textContent="Sesiones reales no disponibles en TEST.";
-    }catch(error){status.textContent="NOTICIAS NO DISPONIBLES · SOLO CONTEXTO";session.textContent="Horario no disponible";events.textContent="";}
+      if(liquidity)liquidity.textContent="Los horarios de sesiones se muestran como referencia y deben verificarse con el bróker.";
+    }catch(error){
+      status.textContent="NOTICIAS NO DISPONIBLES · NO SE ASUME QUE NO HAY EVENTOS";
+      session.textContent="Horario no disponible";
+      events.textContent="No se pudo actualizar el calendario económico.";
+    }
   }
   const refresh=document.getElementById("goldNewsRefresh");
   if(refresh)refresh.addEventListener("click",()=>{
@@ -1814,6 +1868,7 @@ if ("serviceWorker" in navigator) {
   });
   update();
   setInterval(()=>{if(!document.hidden)update();},60000);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)update();});
 })();
 
 /* BiQuote live quote monitor: REST fallback through TEST API (no Twelve Data credits). */

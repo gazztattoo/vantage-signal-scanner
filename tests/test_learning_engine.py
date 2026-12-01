@@ -94,9 +94,9 @@ def test_counterfactual_marks_entry_and_exit_same_ohlc_candle_ambiguous():
 
 def test_counterfactual_sell_stop_uses_downward_entry_trigger():
     candles = _bars([
-        (101, 99, 100),  # sell stop at 100 not reached
-        (100, 98, 99),   # entry reached
-        (101, 89, 90),   # target at 90 reached later
+        (102, 101, 101.5),  # sell stop at 100 not reached
+        (100, 98, 99),      # entry reached
+        (101, 89, 90),      # target at 90 reached later
     ])
     result = evaluate_counterfactual_path(
         "VENTA", 100, 105, 90, candles, candles[0]["time"], 24

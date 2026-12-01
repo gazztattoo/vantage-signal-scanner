@@ -109,12 +109,25 @@ class M15LifecycleTests(unittest.TestCase):
         self.assertFalse(rejected["valid"])
         self.assertIn("0,75 ATR", rejected["reason"])
 
-    def test_opposing_m30_blocks_confirmation(self):
+    def test_opposing_m30_is_context_only_and_does_not_block_m5(self):
         result = evaluate_m15_confirmation(
             self.context, M5, {**M30, "primary_bias": "BULL"}, QUOTE, now=NOW
         )
-        self.assertFalse(result["valid"])
-        self.assertIn("M30", result["reason"])
+        self.assertTrue(result["valid"])
+        self.assertEqual(result["m30_context_bias"], "BULL")
+        self.assertIn("no como veto", result["m30_context_warning"])
+
+    def test_missing_or_stale_m30_does_not_block_valid_m5(self):
+        missing = evaluate_m15_confirmation(
+            self.context, M5, None, QUOTE, now=NOW
+        )
+        stale = evaluate_m15_confirmation(
+            self.context, M5, {**M30, "candle_age_minutes": 40}, QUOTE, now=NOW
+        )
+        self.assertTrue(missing["valid"])
+        self.assertTrue(stale["valid"])
+        self.assertIn("no bloquea", missing["m30_context_warning"])
+        self.assertIn("no bloquea", stale["m30_context_warning"])
 
     def test_m5_wrong_side_blocks_confirmation(self):
         result = evaluate_m15_confirmation(

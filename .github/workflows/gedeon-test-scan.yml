@@ -1,0 +1,46 @@
+name: Gedeon TEST signal scan
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: gedeon-test-xau-signal-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Scan real XAU/USD data and notify if a valid setup exists
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Request short-lived GitHub OIDC token
+        id: oidc
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOKEN_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=gedeon-test-scan"
+          OIDC_TOKEN="$(curl --fail --silent --show-error \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${TOKEN_URL}" | jq -r '.value')"
+          test -n "${OIDC_TOKEN}"
+          echo "::add-mask::${OIDC_TOKEN}"
+          echo "token=${OIDC_TOKEN}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run Gedeon TEST scanner
+        shell: bash
+        env:
+          OIDC_TOKEN: ${{ steps.oidc.outputs.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 240 \
+            -X POST \
+            -H "Authorization: Bearer ${OIDC_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data '{}' \
+            https://global-signal-push-test.onrender.com/api/push/scan

@@ -855,14 +855,14 @@ select,button{border-radius:9px}
       <div class="stat"><span>EXPECTATIVA MEDIA</span><strong>—</strong></div>
     </div>
     <div id="learningCounterfactual" style="margin-top:14px;padding:12px;border:1px solid var(--line,#30343b);border-radius:10px">
-      <div style="font-weight:800;font-size:12px;margin-bottom:8px">SEGUIMIENTO AUTOMÁTICO DE SEÑALES NO OPERADAS</div>
+      <div style="font-weight:800;font-size:12px;margin-bottom:8px">SEGUIMIENTO PARALELO DE CADA SEÑAL VALIDADA</div>
       <div id="learningCounterfactualMetrics" class="stat-grid">
         <div class="stat"><span>SEÑALES VALIDADAS</span><strong>—</strong></div>
         <div class="stat"><span>ENTRADAS ALCANZADAS</span><strong>—</strong></div>
         <div class="stat"><span>SIN ENTRADA</span><strong>—</strong></div>
         <div class="stat"><span>TP / SL CONTRAFACTUAL</span><strong>—</strong></div>
       </div>
-      <p style="font-size:10px;color:var(--muted);margin:8px 0 0">Simulación independiente basada en velas BiQuote cerradas y niveles originales. No representa una operación real ni tu resultado personal.</p>
+      <p style="font-size:10px;color:var(--muted);margin:8px 0 0">Seguimiento independiente basado en velas BiQuote cerradas y niveles originales. El registro manual indica si se inició el seguimiento desde el panel; no demuestra por sí solo si abriste una operación en MT5.</p>
     </div>
     <div id="learningPatterns" style="margin-top:14px"></div>
     <p style="font-size:11px;line-height:1.5;color:var(--muted);margin:14px 0 0">
@@ -2023,7 +2023,8 @@ if ("serviceWorker" in navigator) {
         counterfactualMetrics.innerHTML=[
           ["SEÑALES VALIDADAS",number(cf.validated_signals,0)],
           ["ENTRADAS ALCANZADAS",number(cf.entry_triggered,0)],
-          ["SIN ENTRADA",number(cf.no_entry,0)],
+          ["SIN ACTIVAR ENTRADA",number(cf.no_entry,0)],
+          ["SEGUIMIENTO MANUAL REGISTRADO",number(cf.manual_trade_registered,0)],
           ["TP / SL CONTRAFACTUAL",number(cf.wins,0)+" / "+number(cf.losses,0)]
         ].map(([label,value])=>'<div class="stat"><span>'+label+'</span><strong>'+esc(value)+'</strong></div>').join("");
       }

@@ -48,7 +48,7 @@ class ExpiredSignalOutcomeTests(unittest.TestCase):
                 result = app.resolve_pending_signal_outcomes(
                     "EUR/USD", "5min", self.make_candles(final_close)
                 )
-        return result, patch_call.call_args.kwargs["json"]
+        return result, patch_call.call_args_list[0].kwargs["json"]
 
     def test_expired_buy_is_marked_to_market(self):
         result, payload = self.run_case("COMPRA", 105.0)
@@ -103,7 +103,7 @@ class ExpiredSignalOutcomeTests(unittest.TestCase):
         # The first fully eligible candle touched both the original entry and SL.
         # OHLC cannot prove which happened first, so the conservative result is ambiguous.
         self.assertEqual(result, {"resolved": 0, "expired": 0, "no_entry": 0, "ambiguous": 1, "errors": 0})
-        payload = patch_call.call_args.kwargs["json"]
+        payload = patch_call.call_args_list[0].kwargs["json"]
         self.assertEqual(payload["status"], "AMBIGUA")
         self.assertIsNone(payload["result_r"])
         self.assertEqual(payload["candles_to_resolution"], 1)
@@ -126,7 +126,7 @@ class ExpiredSignalOutcomeTests(unittest.TestCase):
             with patch.object(app.requests, "patch", return_value=Mock(status_code=204)) as patch_call:
                 result = app.resolve_pending_signal_outcomes("EUR/USD", "5min", candles)
         self.assertEqual(result, {"resolved": 0, "expired": 0, "no_entry": 0, "ambiguous": 1, "errors": 0})
-        payload = patch_call.call_args.kwargs["json"]
+        payload = patch_call.call_args_list[0].kwargs["json"]
         self.assertEqual(payload["status"], "AMBIGUA")
         self.assertIsNone(payload["result_r"])
         self.assertIsNone(payload["exit_price"])

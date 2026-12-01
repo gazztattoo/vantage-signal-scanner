@@ -3576,6 +3576,7 @@ def record_gss_learning_observation(response):
         if side not in ("BUY", "SELL"):
             side = None
         context = {
+            "candle_time": candle_time,
             "primary_bias": payload.get("primary_bias"),
             "mtf": payload.get("mtf") or {},
             "regime": payload.get("regime"),
@@ -3667,10 +3668,41 @@ def learning_summary():
             headers=supabase_headers(),
             timeout=8,
         )
-        if cases_response.status_code != 200 or patterns_response.status_code != 200:
+        history_response = requests.get(
+            SUPABASE_URL + "/rest/v1/signal_history",
+            params={
+                "select": "timeframe,candle_time,direction,status,result_r,result_source,signal_at",
+                "symbol": "eq.XAU/USD",
+                "order": "signal_at.desc",
+                "limit": "500",
+            },
+            headers=supabase_headers(),
+            timeout=8,
+        )
+        if any(r.status_code != 200 for r in (cases_response, patterns_response, history_response)):
             raise RuntimeError("No se pudo consultar la memoria de aprendizaje TEST.")
+        # Join only exact timeframe + candle + side matches. Only user/broker
+        # confirmed outcomes count as verified learning labels; candle estimates
+        # and unknown legacy rows remain excluded.
+        verified = {}
+        for history in history_response.json():
+            source = str(history.get("result_source") or "").upper()
+            status = history.get("status")
+            if status not in ("TP", "SL") or not source.startswith(("USER_CONFIRMED", "BROKER_CONFIRMED")):
+                continue
+            side = "BUY" if history.get("direction") == "COMPRA" else "SELL"
+            verified[(history.get("timeframe"), str(history.get("candle_time") or ""), side)] = history
+        cases = cases_response.json()
+        for case in cases:
+            context = case.get("context") or {}
+            key = (case.get("timeframe"), str(context.get("candle_time") or ""), case.get("side"))
+            match = verified.get(key)
+            if match:
+                case["outcome_status"] = "WIN" if match["status"] == "TP" else "LOSS"
+                case["outcome_r"] = match.get("result_r")
+                case["outcome_source"] = "USER_CONFIRMED" if str(match.get("result_source") or "").upper().startswith("USER_CONFIRMED") else "BROKER_CONFIRMED"
         from learning_engine import build_learning_summary
-        report = build_learning_summary(cases_response.json(), patterns_response.json())
+        report = build_learning_summary(cases, patterns_response.json())
         report.update({
             "available": True,
             "mode": "OBSERVATION_ONLY",

@@ -41,7 +41,20 @@ jobs:
           set -euo pipefail
           curl --fail --silent --show-error --max-time 60 \
             "https://global-signal-push-test.onrender.com/api/analysis?symbol=XAU%2FUSD&interval=15min" \
-            | jq '{signal,reason,price,entry,planned_entry,stop_loss,take_profit,planned_stop_loss,planned_take_profit,pre_signal,pre_signal_side,primary_bias,score,buy_score,sell_score,quality_grade,candle_time,candle_age_minutes,provider,reference_only,execution_price,structure,wait_diagnostics,side_diagnostics}'
+            | jq '{signal,reason,price,entry,planned_entry,stop_loss,take_profit,planned_stop_loss,planned_take_profit,pre_signal,pre_signal_side,primary_bias,score,buy_score,sell_score,quality_grade,atr14,candle_time,candle_age_minutes,provider,reference_only,execution_price,structure,wait_diagnostics,side_diagnostics}'
+
+      - name: Inspect M5 confirmation and live BiQuote reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "M5:"
+          curl --fail --silent --show-error --max-time 60 \
+            "https://global-signal-push-test.onrender.com/api/analysis?symbol=XAU%2FUSD&interval=5min" \
+            | jq '{signal,reason,price,entry,pre_signal,pre_signal_side,primary_bias,score,quality_grade,candle_time,candle_age_minutes,structure}'
+          echo "BiQuote live tick:"
+          curl --fail --silent --show-error --max-time 30 \
+            "https://global-signal-push-test.onrender.com/api/research/biquote/tick?symbol=XAU%2FUSD" \
+            | jq '{accepted,bid,ask,mid,quote_age_seconds,provider,timestamp_utc}'
 
       - name: Run Gedeon TEST scanner
         shell: bash

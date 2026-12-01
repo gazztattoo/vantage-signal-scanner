@@ -164,8 +164,11 @@ def evaluate_m15_confirmation(
     side = prealert.get("side")
     expected_signal = "COMPRA" if side == "BUY" else "VENTA"
     expected_bias = "BULL" if side == "BUY" else "BEAR"
-    if m5.get("primary_bias") not in (expected_bias, "NEUTRAL"):
-        return reject("El sesgo interno M5 contradice la prealerta M15.")
+    if m5.get("primary_bias") != expected_bias:
+        return reject("El sesgo interno M5 no confirma la dirección de la prealerta M15.")
+    opposite_impulse = "BEAR" if side == "BUY" else "BULL"
+    if m5.get("recent_impulse_direction") == opposite_impulse:
+        return reject("El impulso reciente de velas M5 va en contra de la prealerta M15.")
     # Prefer M5's early structural setup so validation can arrive before the
     # M15 stop level is crossed. A fully confirmed M5 breakout is also accepted
     # only if price has not already crossed the original M15 entry.

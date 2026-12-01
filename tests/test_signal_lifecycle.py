@@ -19,10 +19,10 @@ BASE = {
     "planned_take_profit": 3599.0, "atr14": 3.0,
     "candle_time": (NOW - timedelta(minutes=15)).isoformat(),
 }
-M5 = {"signal": "VENTA", "structure_trigger": "BREAKOUT", "primary_bias": "BEAR", "candle_age_minutes": 1}
+M5 = {"signal": "VENTA", "structure_trigger": "BREAKOUT", "primary_bias": "BEAR", "recent_impulse_direction": "BEAR", "candle_age_minutes": 1}
 M5_EARLY = {
     "signal": "PRESEÑAL", "pre_signal": True, "pre_signal_side": "SELL",
-    "primary_bias": "BEAR", "score": 5, "candle_age_minutes": 1,
+    "primary_bias": "BEAR", "recent_impulse_direction": "BEAR", "score": 5, "candle_age_minutes": 1,
     "structure": {"near_direction": "SELL", "distance_atr": 0.18},
 }
 M30 = {"primary_bias": "BEAR", "candle_age_minutes": 5}
@@ -79,6 +79,18 @@ class M15LifecycleTests(unittest.TestCase):
         self.assertTrue(result["valid"])
         self.assertEqual(result["entry"], 3613.0)
         self.assertEqual(result["entry_type"], "SELL_STOP")
+
+    def test_neutral_m5_bias_cannot_validate(self):
+        quote = {**QUOTE, "bid": 3613.1, "ask": 3613.3}
+        result = evaluate_m15_confirmation(self.context, {**M5, "primary_bias": "NEUTRAL"}, M30, quote, now=NOW)
+        self.assertFalse(result["valid"])
+        self.assertIn("no confirma", result["reason"])
+
+    def test_opposing_recent_m5_impulse_blocks_sell_validation(self):
+        quote = {**QUOTE, "bid": 3613.1, "ask": 3613.3}
+        result = evaluate_m15_confirmation(self.context, {**M5, "recent_impulse_direction": "BULL"}, M30, quote, now=NOW)
+        self.assertFalse(result["valid"])
+        self.assertIn("impulso reciente", result["reason"])
 
     def test_early_m5_structure_can_validate_before_entry_crosses(self):
         quote = {**QUOTE, "bid": 3613.1, "ask": 3613.3}
@@ -178,7 +190,7 @@ class M15LifecycleTests(unittest.TestCase):
         }
         buy_m5 = {
             "signal": "PRESEÑAL", "pre_signal": True, "pre_signal_side": "BUY",
-            "primary_bias": "BULL", "score": 5, "candle_age_minutes": 1,
+            "primary_bias": "BULL", "recent_impulse_direction": "BULL", "score": 5, "candle_age_minutes": 1,
             "structure": {"near_direction": "BUY", "distance_atr": 0.18},
         }
         buy_m30 = {"primary_bias": "BULL", "candle_age_minutes": 5}

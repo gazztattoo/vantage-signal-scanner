@@ -716,6 +716,7 @@ def biquote_research_analysis():
             "pre_signal": strategy.get("pre_signal", False),
             "pre_signal_side": strategy.get("pre_signal_side"),
             "primary_bias": strategy.get("primary_bias"),
+            "recent_impulse_direction": strategy.get("recent_impulse_direction"),
             "mtf": strategy.get("mtf"),
             "regime": strategy.get("regime"),
             "structure": strategy.get("structure"),

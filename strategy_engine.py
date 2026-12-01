@@ -217,6 +217,22 @@ def _latest_bias(candles: list[dict]) -> str:
     return "NEUTRAL"
 
 
+def _recent_impulse_direction(bars: list[dict], atr_now: float, lookback: int = 3) -> str:
+    """Identify a meaningful very-recent closed-candle impulse without replacing trend bias."""
+    if len(bars) < lookback + 1 or not isfinite(float(atr_now)) or atr_now <= 0:
+        return "INSUFFICIENT"
+    recent = bars[-(lookback + 1):]
+    net_move = recent[-1]["close"] - recent[0]["close"]
+    threshold = 0.30 * atr_now
+    last_close = recent[-1]["close"]
+    previous_close = recent[-2]["close"]
+    if net_move >= threshold and last_close >= previous_close:
+        return "BULL"
+    if net_move <= -threshold and last_close <= previous_close:
+        return "BEAR"
+    return "NEUTRAL"
+
+
 def _structure(bars: list[dict], atr_now: float, lookback: int = 20):
     if len(bars) < lookback + 2:
         return {"type": "INSUFFICIENT", "direction": "NONE", "level": None,
@@ -326,6 +342,7 @@ def analyze(candles: list[dict], timeframe: str, symbol: str = "", higher_timefr
         regime = "TREND"
 
     structure = _structure(bars, atr_now)
+    recent_impulse_direction = _recent_impulse_direction(bars, atr_now)
     sides = {}
     for side in ("BUY", "SELL"):
         desired = "BULL" if side == "BUY" else "BEAR"
@@ -373,11 +390,14 @@ def analyze(candles: list[dict], timeframe: str, symbol: str = "", higher_timefr
         side_primary_ok = primary in (desired, "NEUTRAL")
         side_htf_conflict = bias1 == opposed and bias2 == opposed
         side_near = st["near_direction"] == side
+        side_recent_impulse_opposed = recent_impulse_direction == opposed
         blockers = []
         if not side_primary_ok:
             blockers.append("TENDENCIA_PRIMARIA_EN_CONTRA")
         if side_htf_conflict:
             blockers.append("H1_H4_EN_CONTRA")
+        if side_recent_impulse_opposed:
+            blockers.append("IMPULSO_RECIENTE_EN_CONTRA")
         if sides[side]["score"] < 3:
             blockers.append("CONFLUENCIA_INSUFICIENTE_PARA_PREALERTA")
         if sides[side]["score"] < 4:
@@ -403,6 +423,8 @@ def analyze(candles: list[dict], timeframe: str, symbol: str = "", higher_timefr
             "checks": sides[side]["checks"], "blockers": blockers,
             "primary_trend_aligned": primary == desired,
             "primary_trend_opposed": primary == opposed,
+            "recent_impulse_opposed": side_recent_impulse_opposed,
+            "recent_impulse_direction": recent_impulse_direction,
             "higher_timeframes_both_opposed": side_htf_conflict,
             "structure_confirmed": side_structure_ok,
             "structure_near": side_near,
@@ -413,10 +435,12 @@ def analyze(candles: list[dict], timeframe: str, symbol: str = "", higher_timefr
             ),
             "prealert_eligible_context": (
                 range_prealert_ok and side_primary_ok and not side_htf_conflict
+                and not side_recent_impulse_opposed
                 and sides[side]["score"] >= 3 and side_near
             ),
             "entry_eligible_context": (
                 side_structure_ok and side_primary_ok and not side_htf_conflict
+                and not side_recent_impulse_opposed
                 and sides[side]["score"] >= 4
             ),
         }
@@ -425,6 +449,8 @@ def analyze(candles: list[dict], timeframe: str, symbol: str = "", higher_timefr
     primary_not_opposed = primary in (("BULL", "NEUTRAL") if best_side == "BUY" else ("BEAR", "NEUTRAL"))
     opposed_bias = "BEAR" if best_side == "BUY" else "BULL"
     higher_timeframes_both_opposed = bias1 == opposed_bias and bias2 == opposed_bias
+    recent_impulse_opposed = recent_impulse_direction == opposed_bias
+    directional_context_not_opposed = primary_not_opposed and not recent_impulse_opposed
     # ADX/RSI/MACD/MTF aportan contexto y puntuación; no son candados individuales.
     # La estructura, la dirección primaria y el riesgo sí protegen la entrada.
     # Confluence grade describes indicator alignment; setup grade also requires
@@ -435,15 +461,17 @@ def analyze(candles: list[dict], timeframe: str, symbol: str = "", higher_timefr
         confluence_grade = "B"
     else:
         confluence_grade = "C"
-    if structure_ok and primary_not_opposed and not higher_timeframes_both_opposed and score >= 6 and adx_now >= 25:
+    if structure_ok and directional_context_not_opposed and not higher_timeframes_both_opposed and score >= 6 and adx_now >= 25:
         grade = "A"
-    elif structure_ok and primary_not_opposed and not higher_timeframes_both_opposed and score >= 4:
+    elif structure_ok and directional_context_not_opposed and not higher_timeframes_both_opposed and score >= 4:
         grade = "B"
     else:
         grade = "C"
     confirmation_missing = []
     if not primary_not_opposed:
         confirmation_missing.append("PRIMARY_TREND_OPPOSED")
+    if recent_impulse_opposed:
+        confirmation_missing.append("RECENT_IMPULSE_OPPOSED")
     if not structure_ok:
         confirmation_missing.append("BREAKOUT_OR_RETEST")
     if score < 4:
@@ -468,6 +496,7 @@ def analyze(candles: list[dict], timeframe: str, symbol: str = "", higher_timefr
             "aligned_sell": sides["SELL"]["mtf_aligned"],
         },
         "regime": regime, "structure": structure,
+        "recent_impulse_direction": recent_impulse_direction,
         "score": score, "score_max": 7,
         "confluence_grade": confluence_grade,
         "setup_grade": grade, "quality_grade": grade,
@@ -495,7 +524,7 @@ def analyze(candles: list[dict], timeframe: str, symbol: str = "", higher_timefr
         "data_warning": "Evaluación técnica; la puntuación no representa probabilidad de acierto.",
     }
 
-    if not tie_unresolved and structure_ok and primary_not_opposed and not higher_timeframes_both_opposed and score >= 4:
+    if not tie_unresolved and structure_ok and directional_context_not_opposed and not higher_timeframes_both_opposed and score >= 4:
         level = float(structure["level"])
         # Stop anchored to the broken/retested structure with an ATR buffer.
         if best_side == "BUY":
@@ -537,7 +566,7 @@ def analyze(candles: list[dict], timeframe: str, symbol: str = "", higher_timefr
             and best["checks"]["directional_strength"]
         )
     )
-    if not tie_unresolved and range_prealert_ok and primary_not_opposed and not higher_timeframes_both_opposed and score >= 3 and structure["near_direction"] == best_side:
+    if not tie_unresolved and range_prealert_ok and directional_context_not_opposed and not higher_timeframes_both_opposed and score >= 3 and structure["near_direction"] == best_side:
         # Provisional breakout plan for early preparation only. It is NOT a
         # confirmed entry: the stop order is placed beyond the nearby range
         # boundary, with an ATR-buffered invalidation and a 2R target.
@@ -564,7 +593,7 @@ def analyze(candles: list[dict], timeframe: str, symbol: str = "", higher_timefr
             "SIN_CONFIRMACION",
             (
                 f"Confluencia {score}/7, pero falta ruptura/retest de estructura. Esperar confirmación."
-                if score >= 4 and primary_not_opposed and not structure_ok
+                if score >= 4 and directional_context_not_opposed and not structure_ok
                 else "Tendencia primaria en contra o confluencia insuficiente. Esperar."
             ),
         ),

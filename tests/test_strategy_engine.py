@@ -202,6 +202,22 @@ class MultiTimeframeEngineTests(unittest.TestCase):
         expected_confluence = "A" if result["score"] >= 6 else "B" if result["score"] >= 5 else "C"
         self.assertEqual(result["confluence_grade"], expected_confluence)
 
+    def test_opposing_recent_impulse_blocks_sell_prealert(self):
+        bars = trend_bars(direction=-1, breakout=False)
+        near_sell = {
+            "type": "NONE", "direction": "NONE", "level": None,
+            "near_direction": "SELL", "distance_atr": 0.20,
+            "range_high": bars[-1]["close"] + 2.0,
+            "range_low": bars[-1]["close"] - 0.20,
+        }
+        with patch("strategy_engine._structure", return_value=near_sell):
+            with patch("strategy_engine._latest_bias", side_effect=["BEAR", "BEAR"]):
+                with patch("strategy_engine._recent_impulse_direction", return_value="BULL"):
+                    result = analyze(bars, "5min", "XAU/USD")
+        self.assertFalse(result["pre_signal"])
+        self.assertIn("IMPULSO_RECIENTE_EN_CONTRA", result["side_diagnostics"]["SELL"]["blockers"])
+        self.assertFalse(result["side_diagnostics"]["SELL"]["prealert_eligible_context"])
+
     def test_pre_signal_never_contains_entry_or_risk_levels(self):
         result = analyze(pre_signal_bars(), "5min", "TEST")
         self.assertEqual(result["signal"], "WAIT")

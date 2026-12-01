@@ -22,12 +22,29 @@ def _nested(data: dict, *keys: str, default: Any = None) -> Any:
     return default if value is None else value
 
 
-def build_learning_summary(cases: list[dict], patterns: list[dict] | None = None) -> dict:
-    """Return descriptive metrics; exclude unknown and unverified outcomes."""
+def build_learning_summary(
+    cases: list[dict],
+    patterns: list[dict] | None = None,
+    strategy_version: str | None = None,
+) -> dict:
+    """Return version-isolated metrics; exclude unknown and unverified outcomes."""
     cases = cases or []
     patterns = patterns or []
+    active_cases = (
+        [row for row in cases if row.get("strategy_version") == strategy_version]
+        if strategy_version else cases
+    )
+    legacy_cases = (
+        [row for row in cases if row.get("strategy_version") != strategy_version]
+        if strategy_version else []
+    )
+    legacy_verified = [
+        row for row in legacy_cases
+        if row.get("outcome_status") in ("WIN", "LOSS")
+        and row.get("outcome_source") in ("USER_CONFIRMED", "BROKER_CONFIRMED")
+    ]
     resolved = [
-        row for row in cases
+        row for row in active_cases
         if row.get("outcome_status") in ("WIN", "LOSS")
         and row.get("outcome_source") in ("USER_CONFIRMED", "BROKER_CONFIRMED")
     ]
@@ -40,7 +57,7 @@ def build_learning_summary(cases: list[dict], patterns: list[dict] | None = None
     avg_r = sum(r_values) / len(r_values) if r_values else None
 
     decision_counts: dict[str, int] = defaultdict(int)
-    for row in cases:
+    for row in active_cases:
         decision_counts[str(row.get("decision_type") or "UNKNOWN")] += 1
 
     # Pattern discovery is descriptive only. A single loss can never create a rule.
@@ -91,7 +108,10 @@ def build_learning_summary(cases: list[dict], patterns: list[dict] | None = None
         })
 
     return {
-        "cases_studied": len(cases),
+        "cases_studied": len(active_cases),
+        "legacy_cases_studied": len(legacy_cases),
+        "legacy_verified_outcomes": len(legacy_verified),
+        "legacy_verified_losses": sum(row.get("outcome_status") == "LOSS" for row in legacy_verified),
         "resolved_verified": len(resolved),
         "wins": wins,
         "losses": losses,

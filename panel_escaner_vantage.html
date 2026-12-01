@@ -843,6 +843,26 @@ select,button{border-radius:9px}
 </section>
 
 
+
+<section id="learningIntelligence" class="data-panel" style="margin:18px 0;padding:16px;border:1px solid var(--line,#30343b);border-radius:14px;background:var(--panel,#11151b)">
+  <details id="learningDetails">
+    <summary style="cursor:pointer;font-weight:800;letter-spacing:.04em">GEDEÓN LEARNING INTELLIGENCE <span style="font-size:11px;color:var(--muted)">· MEMORIA Y APRENDIZAJE TEST</span></summary>
+    <div id="learningStatus" style="margin:12px 0;color:var(--muted);font-size:13px">Conectando con la memoria de Gedeón…</div>
+    <div id="learningMetrics" class="stat-grid" style="margin-top:10px">
+      <div class="stat"><span>CASOS ESTUDIADOS</span><strong>—</strong></div>
+      <div class="stat"><span>RESULTADOS VERIFICADOS</span><strong>—</strong></div>
+      <div class="stat"><span>VICTORIAS / PÉRDIDAS</span><strong>—</strong></div>
+      <div class="stat"><span>EXPECTATIVA MEDIA</span><strong>—</strong></div>
+    </div>
+    <div id="learningPatterns" style="margin-top:14px"></div>
+    <p style="font-size:11px;line-height:1.5;color:var(--muted);margin:14px 0 0">
+      Solo cuenta resultados confirmados por el usuario o el bróker. Las estimaciones por velas no se mezclan con resultados reales.
+      Gedeón estudia patrones, pero no modifica la estrategia ni ejecuta operaciones automáticamente.
+    </p>
+    <button id="learningRefresh" type="button" style="margin-top:12px">Actualizar aprendizaje</button>
+  </details>
+</section>
+
 </main>
 
 <script>
@@ -1958,6 +1978,48 @@ if ("serviceWorker" in navigator) {
 })();
 
 
+</script>
+
+
+<script>
+/* Gedeon Learning Intelligence: read-only aggregate metrics from TEST memory. */
+(()=>{
+  const status=document.getElementById("learningStatus");
+  const metrics=document.getElementById("learningMetrics");
+  const patterns=document.getElementById("learningPatterns");
+  const details=document.getElementById("learningDetails");
+  const refreshButton=document.getElementById("learningRefresh");
+  if(!status||!metrics||!patterns)return;
+  let busy=false;
+  const number=(v,d=2)=>v===null||v===undefined?"—":Number(v).toLocaleString("es-ES",{maximumFractionDigits:d});
+  async function refresh(){
+    if(busy)return;busy=true;
+    status.textContent="Actualizando memoria de mercado…";
+    try{
+      const response=await fetch(API_BASE+"/api/learning/summary",{cache:"no-store"});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok||!data.available)throw new Error(data.message||data.error||"Memoria todavía no disponible.");
+      metrics.innerHTML=[
+        ["CASOS ESTUDIADOS",number(data.cases_studied,0)],
+        ["RESULTADOS VERIFICADOS",number(data.resolved_verified,0)],
+        ["VICTORIAS / PÉRDIDAS",number(data.wins,0)+" / "+number(data.losses,0)],
+        ["EXPECTATIVA MEDIA",data.average_r===null?"—":number(data.average_r,2)+" R"]
+      ].map(([label,value])=>'<div class="stat"><span>'+label+'</span><strong>'+esc(value)+'</strong></div>').join("");
+      const rate=data.win_rate===null?"Sin muestra":number(data.win_rate*100,1)+"%";
+      status.textContent="MEMORIA ACTIVA · "+rate+" de acierto verificado · "+esc(data.strategy_version||"versión TEST")+" · solo observación";
+      const items=data.patterns||[];
+      patterns.innerHTML=items.length
+        ?'<div style="font-weight:800;margin-bottom:8px">PATRONES REPETIDOS · MÍNIMO '+esc(data.minimum_pattern_sample)+' CASOS</div>'+items.map(p=>'<div style="padding:9px 0;border-top:1px solid var(--line,#30343b);font-size:12px"><strong>'+esc(p.dimension)+' · '+esc(p.value)+'</strong><div style="color:var(--muted);margin-top:3px">'+esc(p.sample_count)+' casos · '+esc(number(p.win_rate*100,1))+'% acierto · '+esc(p.average_r===null?"—":number(p.average_r,2)+" R")+' · '+esc(p.status)+'</div></div>').join("")
+        :'<div style="padding:10px;border-top:1px solid var(--line,#30343b);font-size:12px;color:var(--muted)">Todavía reuniendo una muestra suficiente. No se inventan patrones con pocos casos.</div>';
+    }catch(error){
+      status.textContent="APRENDIZAJE EN ESPERA · "+(error.message||"No se pudo consultar la memoria.");
+    }finally{busy=false;}
+  }
+  refreshButton?.addEventListener("click",refresh);
+  details?.addEventListener("toggle",()=>{if(details.open)refresh();});
+  refresh();
+  setInterval(()=>{if(!document.hidden&&details?.open)refresh();},60000);
+})();
 </script>
 
 </body>

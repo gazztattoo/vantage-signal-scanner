@@ -3850,3 +3850,55 @@ def learning_summary():
     except (requests.RequestException, RuntimeError, ValueError):
         app.logger.exception("No se pudo construir el resumen de aprendizaje TEST.")
         return jsonify({"available": False, "error": "Memoria de aprendizaje temporalmente no disponible."}), 502
+
+
+
+@app.route("/api/learning/similar", methods=["POST"])
+def learning_similar_cases():
+    """Compare a current XAU/USD setup with prior validated TEST cases only."""
+    if DATA_MODE != "biquote" or not BIQUOTE_RESEARCH_ENABLED:
+        return jsonify({"available": False, "mode": "DISABLED"}), 503
+    payload = request.get_json(silent=True) or {}
+    context = payload.get("context")
+    if not isinstance(context, dict):
+        return jsonify({"available": False, "error": "Falta el contexto del análisis."}), 400
+    side = str(payload.get("side") or context.get("side") or "").upper()
+    if side not in ("BUY", "SELL"):
+        return jsonify({"available": False, "error": "La comparación requiere dirección BUY o SELL."}), 400
+    context = {**context, "side": side}
+    try:
+        cases_response = requests.get(
+            SUPABASE_URL + "/rest/v1/gss_test_learning_cases",
+            params={
+                "select": "case_key,side,timeframe,strategy_version,decision_type,context,counterfactual,created_at",
+                "strategy_version": "eq." + os.environ.get("GSS_STRATEGY_VERSION", "gss-test-v1"),
+                "decision_type": "eq.VALIDATED",
+                "order": "created_at.desc",
+                "limit": "500",
+            },
+            headers=supabase_headers(),
+            timeout=8,
+        )
+        if cases_response.status_code != 200:
+            raise RuntimeError("No se pudo consultar la memoria de casos similares.")
+        from learning_engine import find_similar_cases
+        matches = find_similar_cases(
+            context,
+            cases_response.json(),
+            strategy_version=os.environ.get("GSS_STRATEGY_VERSION", "gss-test-v1"),
+            limit=5,
+        )
+        return jsonify({
+            "available": True,
+            "strategy_version": os.environ.get("GSS_STRATEGY_VERSION", "gss-test-v1"),
+            "matches": matches,
+            "message": (
+                "Comparación histórica orientativa; no es una señal ni modifica la estrategia."
+                if matches else
+                "Todavía no hay suficientes casos históricos comparables."
+            ),
+            "automatic_strategy_changes": False,
+        }), 200
+    except (requests.RequestException, RuntimeError, ValueError):
+        app.logger.exception("No se pudo comparar la oportunidad con casos similares TEST.")
+        return jsonify({"available": False, "error": "La memoria de casos similares no está disponible."}), 502

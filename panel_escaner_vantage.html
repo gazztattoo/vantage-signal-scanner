@@ -2028,8 +2028,14 @@ if ("serviceWorker" in navigator) {
         ].map(([label,value])=>'<div class="stat"><span>'+label+'</span><strong>'+esc(value)+'</strong></div>').join("");
       }
       const items=data.patterns||[];
+      const cfPatterns=cf.patterns||[];
+      const cfRate=cf.win_rate===null||cf.win_rate===undefined?"sin muestra":number(cf.win_rate*100,1)+"%";
+      const cfInfo='<div style="font-size:11px;color:var(--muted);margin:8px 0 12px">SEÑALES NO OPERADAS · '+esc(number(cf.evaluated,0))+' evaluadas · '+esc(cfRate)+' TP entre entradas alcanzadas que terminaron en TP/SL · media '+esc(cf.average_r===null||cf.average_r===undefined?"—":number(cf.average_r,2)+" R")+'. Datos estimados por velas, separados de operaciones reales.</div>';
+      const cfPatternHtml=cfPatterns.length
+        ?'<div style="font-weight:800;margin:12px 0 8px">PATRONES EN SEÑALES SEGUIDAS EN SIMULACIÓN</div>'+cfPatterns.map(p=>'<div style="padding:8px 0;border-top:1px solid var(--line,#30343b);font-size:12px"><strong>'+esc(p.dimension)+' · '+esc(p.value)+'</strong><div style="color:var(--muted);margin-top:3px">'+esc(p.sample_count)+' señales · '+esc(number(p.win_rate*100,1))+'% TP · '+esc(p.average_r===null?"—":number(p.average_r,2)+" R")+' · '+esc(p.status)+'</div></div>').join("")
+        :'<div style="font-size:11px;color:var(--muted);margin:8px 0">Los patrones contrafactuales aparecerán cuando haya al menos 20 señales resueltas y comparables.</div>';
       const legacyLine='<div style="font-size:11px;color:var(--muted);margin-bottom:10px">MEMORIA HISTÓRICA SEPARADA · '+esc(number(data.legacy_cases_studied,0))+' registros antiguos · '+esc(number(data.legacy_verified_outcomes,0))+' resultados confirmados ('+esc(number(data.legacy_verified_losses,0))+' pérdidas). No se mezclan con la estrategia actual.</div>';
-      patterns.innerHTML=legacyLine+(items.length
+      patterns.innerHTML=legacyLine+cfInfo+cfPatternHtml+(items.length
         ?'<div style="font-weight:800;margin-bottom:8px">PATRONES REPETIDOS · MÍNIMO '+esc(data.minimum_pattern_sample)+' CASOS</div>'+items.map(p=>'<div style="padding:9px 0;border-top:1px solid var(--line,#30343b);font-size:12px"><strong>'+esc(p.dimension)+' · '+esc(p.value)+'</strong><div style="color:var(--muted);margin-top:3px">'+esc(p.sample_count)+' casos · '+esc(number(p.win_rate*100,1))+'% acierto · '+esc(p.average_r===null?"—":number(p.average_r,2)+" R")+' · '+esc(p.status)+'</div></div>').join("")
         :'<div style="padding:10px;border-top:1px solid var(--line,#30343b);font-size:12px;color:var(--muted)">Todavía reuniendo una muestra suficiente. No se inventan patrones con pocos casos.</div>');
     }catch(error){

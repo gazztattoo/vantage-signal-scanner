@@ -3054,6 +3054,9 @@ def push_scan():
             if index < 8:
                 time.sleep(8)
 
+    # Reanuda el monitor manual de operaciones registradas por el usuario en TEST.
+    trade_monitor_results = monitor_test_manual_trades()
+
     scan_completed_at = datetime.now(timezone.utc).isoformat()
     app.logger.info(
         "TEST push scan completed started_at=%s completed_at=%s alerts_sent=%s checks=%s",

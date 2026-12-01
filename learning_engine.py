@@ -22,6 +22,104 @@ def _nested(data: dict, *keys: str, default: Any = None) -> Any:
     return default if value is None else value
 
 
+
+def evaluate_counterfactual_path(
+    direction: str,
+    entry: float,
+    stop: float,
+    target: float,
+    candles: list[dict],
+    first_eligible_time,
+    max_lifetime_candles: int = 24,
+) -> dict | None:
+    """Replay a validated stop-entry signal without assuming the user traded it.
+
+    Entry must be touched first. If entry and an exit level occur in the same
+    OHLC candle, order is unknowable and the result is AMBIGUOUS.
+    """
+    if direction not in ("COMPRA", "VENTA") or entry <= 0 or stop <= 0 or target <= 0:
+        raise ValueError("Invalid counterfactual signal levels.")
+    risk = abs(entry - stop)
+    if risk <= 0:
+        raise ValueError("Invalid counterfactual risk.")
+    activated = False
+    entry_candle = None
+    elapsed = 0
+    last_eligible = None
+
+    for candle in candles:
+        candle_time = candle["time"]
+        if candle_time < first_eligible_time:
+            continue
+        elapsed += 1
+        last_eligible = candle
+        high = float(candle["high"])
+        low = float(candle["low"])
+        close = float(candle["close"])
+        if direction == "COMPRA":
+            entry_touched = high >= entry
+            hit_sl = low <= stop
+            hit_tp = high >= target
+        else:
+            entry_touched = low <= entry
+            hit_sl = high >= stop
+            hit_tp = low <= target
+
+        if not activated:
+            if not entry_touched:
+                if elapsed >= max_lifetime_candles:
+                    return {
+                        "status": "NO_ENTRY", "entry_triggered": False,
+                        "candles_observed": elapsed, "result_r": None,
+                        "entry_candle_time": None, "resolution_candle_time": candle_time,
+                        "exit_price": None,
+                    }
+                continue
+            activated = True
+            entry_candle = candle_time
+            if hit_sl or hit_tp:
+                return {
+                    "status": "AMBIGUOUS", "entry_triggered": True,
+                    "candles_observed": elapsed, "result_r": None,
+                    "entry_candle_time": entry_candle,
+                    "resolution_candle_time": candle_time, "exit_price": None,
+                }
+            if elapsed >= max_lifetime_candles:
+                result_r = ((close-entry) if direction == "COMPRA" else (entry-close)) / risk
+                return {
+                    "status": "EXPIRED", "entry_triggered": True,
+                    "candles_observed": elapsed, "result_r": round(result_r, 6),
+                    "entry_candle_time": entry_candle,
+                    "resolution_candle_time": candle_time, "exit_price": close,
+                }
+            continue
+
+        if hit_sl and hit_tp:
+            status, result_r, exit_price = "AMBIGUOUS", None, None
+        elif hit_sl:
+            status, result_r, exit_price = "SL", -1.0, stop
+        elif hit_tp:
+            status, result_r, exit_price = "TP", abs(target-entry)/risk, target
+        else:
+            status, result_r, exit_price = None, None, None
+
+        if status:
+            return {
+                "status": status, "entry_triggered": True,
+                "candles_observed": elapsed, "result_r": result_r,
+                "entry_candle_time": entry_candle,
+                "resolution_candle_time": candle_time, "exit_price": exit_price,
+            }
+        if elapsed >= max_lifetime_candles:
+            result_r = ((close-entry) if direction == "COMPRA" else (entry-close)) / risk
+            return {
+                "status": "EXPIRED", "entry_triggered": True,
+                "candles_observed": elapsed, "result_r": round(result_r, 6),
+                "entry_candle_time": entry_candle,
+                "resolution_candle_time": candle_time, "exit_price": close,
+            }
+    return None
+
 def build_learning_summary(
     cases: list[dict],
     patterns: list[dict] | None = None,

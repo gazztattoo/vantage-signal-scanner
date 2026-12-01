@@ -180,9 +180,9 @@ jobs:
 
           panel_url = panel + "/panel_escaner_vantage.html"
           html = get_text_until(panel_url, '<select id="interval" aria-label="Seleccionar temporalidad">')
-          worker = get_text_until(panel + "/service-worker.js", "global-signal-scanner-shell-v35")
+          worker = get_text_until(panel + "/service-worker.js", "global-signal-scanner-shell-v36")
           require("XAU/USD" in html and "goldNewsEvents" in html, "Panel is missing the gold/news UI")
-          require("global-signal-scanner-shell-v35" in worker, "PWA cache v35 is not deployed")
+          require("global-signal-scanner-shell-v36" in worker, "PWA cache v36 is not deployed")
           require("M15 · señal final" in html, "Panel does not identify M15 as the final signal timeframe")
           require('<select id="interval" aria-label="Seleccionar temporalidad">' in html and '<option value="5min">M5 · consulta</option>' in html and '<option value="30min">M30 · manual</option>' in html, "Timeframe selector options are missing")
           require('id="interval" disabled' not in html, "Timeframe selector must remain enabled")
@@ -190,7 +190,9 @@ jobs:
           require("const raw=String(" in html, "Live BiQuote signal renderer is missing")
           require("const bias=d.primary_bias" not in html, "Obsolete Vantage-only signal block is still present")
           require("data-follow-trade" in html and "YA TOMÉ LA ENTRADA" in html, "Manual trade tracking start control is missing")
-          require("ACTUALIZAR ENTRADA REAL Y SL INICIAL DE MT5" in html, "Actual MT5 entry/initial SL calibration control is missing")
+          require("button.dataset.entry" in html and "button.dataset.sl" in html, "Automatic signal entry/SL registration is missing")
+          require("window.prompt" not in html, "Manual price prompt must not be required for trade tracking")
+          require("updateManualTradeLevels" not in html, "Obsolete manual level calibration UI is present")
           require("calibrationStats" not in html and "gedeonEarlyWarning" not in html,
                   "Obsolete manual calibration/duplicate early-warning module is still present")
           bridge = get_json(api + "/api/mt5/status")
@@ -204,7 +206,7 @@ jobs:
               "signals_activated": bridge.get("signals_activated"),
               "orders_sent": bridge.get("orders_sent"),
           }))
-          print("PANEL: HTTP 200; M5/M15 selector restored, M30 manual; manual trade tracking and MT5 level calibration active; PWA cache v35 present")
+          print("PANEL: HTTP 200; M5/M15 selector restored, M30 manual; automatic signal-level trade tracking active; PWA cache v36 present")
 
           try:
               push = get_json(api + "/api/push/public-key", attempts=2, delay=2)

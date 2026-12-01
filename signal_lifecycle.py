@@ -249,3 +249,12 @@ def evaluate_m15_confirmation(
         "m30_context_age_minutes": m30_age,
         "m30_context_warning": m30_context_warning,
     }
+
+
+def prealert_minimum_lead_elapsed(created_at: Any, scan_started_at: Any, minimum_seconds: float = 240.0) -> bool:
+    """Require a persisted prealert to precede the scan that validates it."""
+    created = _stamp(created_at)
+    scan_started = _stamp(scan_started_at)
+    if created is None or scan_started is None:
+        return False
+    return (scan_started.astimezone(timezone.utc) - created.astimezone(timezone.utc)).total_seconds() >= minimum_seconds

@@ -1,4 +1,4 @@
-name: Gedeon TEST signal scan # live refresh 2026-12-01
+name: Gedeon TEST signal scan # verify lifecycle-aligned panel output
 
 on:
   push:
@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --max-time 60 \
-            "https://global-signal-push-test.onrender.com/api/analysis?symbol=XAU%2FUSD&interval=15min" \
+            "https://global-signal-push-test.onrender.com/api/analysis?symbol=XAU%2FUSD&interval=15min&client=panel" \
             | jq '{signal,reason,price,entry,planned_entry,stop_loss,take_profit,planned_stop_loss,planned_take_profit,pre_signal,pre_signal_side,primary_bias,score,buy_score,sell_score,quality_grade,atr14,candle_time,candle_age_minutes,provider,reference_only,execution_price,structure,wait_diagnostics,side_diagnostics}'
 
       - name: Inspect M5 confirmation and live BiQuote reference

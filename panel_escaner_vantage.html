@@ -1059,9 +1059,9 @@ document.getElementById("cards").addEventListener("click",async event=>{
     });
     const data=await response.json().catch(()=>({}));
     if(!response.ok)throw new Error(data.error||"No se pudo iniciar el seguimiento.");
-    button.textContent="SEGUIMIENTO ACTIVO · GEDEÓN";
+    button.textContent=data.already_active?"SEGUIMIENTO YA ACTIVO · GEDEÓN":"SEGUIMIENTO ACTIVO · GEDEÓN";
     button.style.background="#123b26";
-    if(status)status.textContent="Seguimiento iniciado con los niveles originales de la señal validada de Gedeón. Vigilará +1R y posibles giros con cotización de referencia BiQuote. No ejecuta ni modifica órdenes.";
+    if(status)status.textContent=(data.already_active?"Esta misma señal ya estaba registrada. ":"Seguimiento iniciado. ")+"Gedeón vigilará +1R y posibles giros con cotización de referencia BiQuote. No ejecuta ni modifica órdenes.";
     await refreshManualTradePanel();
   }catch(error){
     button.disabled=false;
@@ -1084,6 +1084,27 @@ async function refreshManualTradePanel(){
     const data=await response.json().catch(()=>({}));
     if(!response.ok)throw new Error(data.error||"No se pudo consultar el seguimiento.");
     const trade=data.active_trade;
+    const followButton=document.querySelector("[data-follow-trade]");
+    const followStatus=followButton?.parentElement.querySelector("[data-follow-status]");
+    if(followButton){
+      if(!trade){
+        followButton.disabled=false;
+        if(followButton.dataset.entry)followButton.textContent="✓ YA TOMÉ LA ENTRADA · INICIAR SEGUIMIENTO";
+        if(followStatus&&followButton.dataset.entry)followStatus.textContent="Entrada validada. Pulsa solo si ya ejecutaste tu operación en MT5.";
+      }else{
+        const same=trade.symbol==="XAU/USD"
+          &&trade.timeframe===followButton.dataset.timeframe
+          &&trade.side===followButton.dataset.side
+          &&Math.abs(Number(trade.entry_price)-Number(followButton.dataset.entry))<0.00001
+          &&Math.abs(Number(trade.stop_loss)-Number(followButton.dataset.sl))<0.00001
+          &&String(trade.signal_candle_time||"").trim()===String(followButton.dataset.candle||"").trim();
+        followButton.disabled=true;
+        followButton.textContent=same?"SEGUIMIENTO YA ACTIVO · GEDEÓN":"OTRA OPERACIÓN YA ESTÁ EN SEGUIMIENTO";
+        if(followStatus)followStatus.textContent=same
+          ?"Esta señal ya está registrada y vigilada. No hace falta pulsar otra vez."
+          :"Ya existe otra operación en seguimiento. Cierra su seguimiento antes de registrar otra. Tu posición MT5 no se modifica.";
+      }
+    }
     if(!trade){panel.style.display="none";return;}
     panel.style.display="block";
     const health=trade.monitor_health||{};
@@ -1481,6 +1502,13 @@ const notificationSnapshot=(()=>{
         <div class="level"><span>Take Profit</span><strong>${esc(fmtValue(target))}</strong></div>
       </div>
       <div class="foot">Vela de señal: ${esc(stamp)} · BiQuote referencia solamente · No es precio de ejecución Vantage.</div>
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid #294536">
+        ${stage==="ENTRADA_VALIDADA"
+          ?`<button type="button" data-follow-trade data-side="${esc(side)}" data-timeframe="${esc(notificationTimeframe||"15min")}" data-entry="${esc(entry)}" data-sl="${esc(stop)}" data-tp="${esc(target)}" data-candle="${esc(candle)}" style="width:100%;padding:12px;border:1px solid #58f29a;border-radius:10px;background:#123b26;color:#b8ffd0;font-weight:800">✓ YA TOMÉ LA ENTRADA · INICIAR SEGUIMIENTO</button>
+          <div data-follow-status class="hint" style="margin-top:7px">Entrada validada. Pulsa solo si ya ejecutaste tu operación en MT5. Gedeón no envía ni modifica órdenes.</div>`
+          :`<button type="button" disabled style="width:100%;padding:12px;border:1px solid #53645a;border-radius:10px;background:#17221b;color:#9aaba0;font-weight:800;opacity:.8">YA TOMÉ LA ENTRADA · INICIAR SEGUIMIENTO</button>
+          <div class="hint" style="margin-top:7px">Prealerta: el seguimiento solo se habilita después de la validación M5.</div>`}
+      </div>
     </article>`;
   updated.textContent="Notificación recibida · detalle congelado para evitar discrepancias con el análisis actual.";
   return {active:true,stage,side};

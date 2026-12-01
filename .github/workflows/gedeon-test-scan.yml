@@ -1,11 +1,9 @@
-name: Gedeon TEST signal scan # verify lifecycle-aligned panel output
+name: Gedeon TEST signal scan # manual diagnostic only
 
 on:
   push:
     paths:
       - ".github/workflows/gedeon-test-scan.yml"
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:

@@ -1949,6 +1949,26 @@ def resolve_pending_signal_outcomes(symbol, interval, recent_candles):
 
             # Store the counterfactual path separately from any user-confirmed
             # manual trade outcome on the same validated signal.
+            manual_trade_tracking = "UNKNOWN"
+            try:
+                manual_rows = requests.get(
+                    SUPABASE_URL + "/rest/v1/gss_test_active_trades",
+                    params={
+                        "select": "id,status",
+                        "symbol": "eq." + symbol,
+                        "timeframe": "eq." + interval,
+                        "side": "eq." + signal["direction"],
+                        "signal_candle_time": "eq." + str(signal.get("candle_time") or ""),
+                        "limit": "5",
+                    },
+                    headers=supabase_headers(),
+                    timeout=6,
+                )
+                if manual_rows.status_code == 200:
+                    manual_trade_tracking = "REGISTERED" if manual_rows.json() else "NOT_REGISTERED"
+            except requests.RequestException:
+                manual_trade_tracking = "UNKNOWN"
+
             counterfactual = {
                 **replay,
                 "entry_candle_time": replay["entry_candle_time"].isoformat()
@@ -1956,7 +1976,7 @@ def resolve_pending_signal_outcomes(symbol, interval, recent_candles):
                 "resolution_candle_time": closing_time.isoformat(),
                 "source": "BIQUOTE_CLOSED_CANDLES_COUNTERFACTUAL",
                 "reference_only": True,
-                "user_executed": False,
+                "manual_trade_tracking": manual_trade_tracking,
                 "levels": {
                     "entry": float(signal["entry_price"]),
                     "stop_loss": float(signal["stop_loss"]),

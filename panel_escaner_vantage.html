@@ -1282,7 +1282,7 @@ async function update(){
   const timeoutId=setTimeout(()=>controller.abort(),25000);
   cards.innerHTML='<article class="card"><div class="cardhead"><div class="instrument-copy"><div class="symbol">XAU/USD · ORO</div><div class="market">Gedeón 2.0 · '+esc(interval)+'</div></div><span class="pill">ANALIZANDO</span></div><p class="reason">Esperando respuesta del motor TEST…</p></article>';
   try{
-    const params=new URLSearchParams({symbol:"XAU/USD",interval});
+    const params=new URLSearchParams({symbol:"XAU/USD",interval,client:"panel"});
     const response=await fetch(API_BASE+"/api/analysis?"+params.toString(),{
       method:"GET",cache:"no-store",signal:controller.signal
     });

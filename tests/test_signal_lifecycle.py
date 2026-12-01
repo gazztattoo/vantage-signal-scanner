@@ -8,6 +8,7 @@ from signal_lifecycle import (
     evaluate_m15_confirmation,
     prealert_entry_not_crossed,
     same_m15_plan,
+    prealert_minimum_lead_elapsed,
 )
 
 
@@ -31,6 +32,17 @@ QUOTE = {"accepted": True, "quote_age_seconds": 5, "bid": 3612.9, "ask": 3613.1}
 class M15LifecycleTests(unittest.TestCase):
     def setUp(self):
         self.context = build_m15_prealert_context(BASE)
+
+    def test_prealert_cannot_validate_in_the_same_scan_that_created_it(self):
+        created = NOW.isoformat()
+        same_scan = (NOW + timedelta(seconds=12)).isoformat()
+        next_scan = (NOW + timedelta(minutes=5)).isoformat()
+        self.assertFalse(prealert_minimum_lead_elapsed(created, same_scan))
+        self.assertTrue(prealert_minimum_lead_elapsed(created, next_scan))
+
+    def test_prealert_lead_gate_fails_closed_when_timestamps_are_missing(self):
+        self.assertFalse(prealert_minimum_lead_elapsed(None, NOW.isoformat()))
+        self.assertFalse(prealert_minimum_lead_elapsed(NOW.isoformat(), None))
 
     def test_same_m15_plan_requires_exact_original_levels(self):
         self.assertTrue(same_m15_plan(self.context, dict(self.context)))

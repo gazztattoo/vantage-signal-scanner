@@ -1067,6 +1067,7 @@ document.getElementById("cards").addEventListener("click",async event=>{
     button.disabled=false;
     button.textContent="✓ YA TOMÉ LA ENTRADA · INICIAR SEGUIMIENTO";
     if(status)status.textContent=error.message||"No se pudo iniciar el seguimiento.";
+    await refreshManualTradePanel();
   }
 });
 async function refreshManualTradePanel(){
@@ -1097,6 +1098,7 @@ async function refreshManualTradePanel(){
           &&trade.side===followButton.dataset.side
           &&Math.abs(Number(trade.entry_price)-Number(followButton.dataset.entry))<0.00001
           &&Math.abs(Number(trade.stop_loss)-Number(followButton.dataset.sl))<0.00001
+          &&(followButton.dataset.tp===""||Math.abs(Number(trade.take_profit)-Number(followButton.dataset.tp))<0.00001)
           &&String(trade.signal_candle_time||"").trim()===String(followButton.dataset.candle||"").trim();
         followButton.disabled=true;
         followButton.textContent=same?"SEGUIMIENTO YA ACTIVO · GEDEÓN":"OTRA OPERACIÓN YA ESTÁ EN SEGUIMIENTO";

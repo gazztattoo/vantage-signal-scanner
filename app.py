@@ -2448,6 +2448,17 @@ def push_scan():
                         continue
 
                     fresh_context = build_m15_prealert_context(data)
+                    # Keep one immutable M15 plan active until it is validated,
+                    # cancelled, or expired. Do not replace it with a fresh plan
+                    # on every new M15 candle: that creates a stream of BUY/SELL
+                    # preparation pushes while M5 is still evaluating the first one.
+                    saved_active_context = restore_m15_prealert_context(
+                        saved_row.get("fingerprint") if saved_row else None,
+                        saved_row.get("direction") if saved_row else None,
+                        max_age_minutes=20,
+                    )
+                    if saved_active_context is not None:
+                        fresh_context = None
                     current_m15_candle = str(data.get("candle_time") or "")
                     already_validated_same_candle = bool(
                         saved_row

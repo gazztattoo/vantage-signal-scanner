@@ -1022,11 +1022,44 @@ function render(m,d,err,marketClosed=false){
         ${preparing?"PLAN PREVIO: entrada stop provisional; esperar ruptura y nueva validación. ":""}
         Niveles calculados con velas cerradas BiQuote. Son referencias de análisis, no precios Vantage ni órdenes enviadas. Verifica el precio en MT5 antes de operar.
       </div>
+      ${confirmed?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid #294536"><button type="button" data-follow-trade data-side="${side==="BUY"?"COMPRA":"VENTA"}" data-timeframe="${esc(first(d,["interval"])||document.getElementById("interval").value)}" data-entry="${esc(entry)}" data-sl="${esc(sl)}" data-tp="${esc(tp)}" data-candle="${esc(first(d,["candle_time"])||"")} " style="width:100%;padding:12px;border:1px solid #58f29a;border-radius:10px;background:#123b26;color:#b8ffd0;font-weight:800">✓ YA TOMÉ LA ENTRADA · INICIAR SEGUIMIENTO</button><div data-follow-status class="hint" style="margin-top:7px">Al pulsarlo, Gedeón vigilará posibles giros confirmados. No abrirá ni cerrará operaciones.</div></div>`:""}
 
     </article>
   `;
 }
 
+// Seguimiento manual de operaciones TEST: solo registra la operación que el usuario confirma haber tomado en MT5.
+document.getElementById("cards").addEventListener("click",async event=>{
+  const button=event.target.closest("[data-follow-trade]");
+  if(!button||button.disabled)return;
+  const status=button.parentElement.querySelector("[data-follow-status]");
+  button.disabled=true;
+  button.textContent="REGISTRANDO SEGUIMIENTO…";
+  try{
+    if(!("serviceWorker" in navigator))throw new Error("Este navegador no admite seguimiento push.");
+    const registration=await navigator.serviceWorker.ready;
+    const subscription=await registration.pushManager.getSubscription();
+    if(!subscription)throw new Error("Activa primero las notificaciones en este dispositivo.");
+    const response=await fetch(API_BASE+"/api/trades/start",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        endpoint:subscription.endpoint,symbol:"XAU/USD",timeframe:button.dataset.timeframe,
+        side:button.dataset.side,entry_price:button.dataset.entry,
+        stop_loss:button.dataset.sl,take_profit:button.dataset.tp,
+        candle_time:button.dataset.candle
+      })
+    });
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(data.error||"No se pudo iniciar el seguimiento.");
+    button.textContent="SEGUIMIENTO ACTIVO · GEDEÓN";
+    button.style.background="#123b26";
+    if(status)status.textContent="Operación registrada en TEST. El motor revisará velas cerradas y solo avisará ante un giro confirmado. No ejecuta ni cierra órdenes.";
+  }catch(error){
+    button.disabled=false;
+    button.textContent="✓ YA TOMÉ LA ENTRADA · INICIAR SEGUIMIENTO";
+    if(status)status.textContent=error.message||"No se pudo iniciar el seguimiento.";
+  }
+});
 async function copyValue(value){
   if(!value)throw new Error("No hay un valor disponible para copiar.");
 

@@ -23,6 +23,7 @@ from signal_lifecycle import (
     evaluate_m15_confirmation,
     prealert_entry_not_crossed,
     same_m15_plan,
+    prealert_minimum_lead_elapsed,
 )
 
 app = Flask(__name__)
@@ -2838,15 +2839,24 @@ def push_scan():
                         ).total_seconds()
                     except (TypeError, ValueError):
                         persisted_age = float("inf")
+                    minimum_lead_elapsed = prealert_minimum_lead_elapsed(
+                        prealert_row.get("created_at"), scan_started_at, minimum_seconds=240
+                    )
                     if not (
                         prealert_row.get("direction") == expected_prealert
                         and persisted_context is not None
                         and same_m15_plan(persisted_context, m15_prealert_context)
                         and -60 <= persisted_age <= 20 * 60
+                        and minimum_lead_elapsed
                     ):
                         results.append({
                             "symbol": symbol, "interval": "5min",
-                            "status": "m15_prealert_not_current_for_validation",
+                            "status": (
+                                "m15_prealert_waiting_minimum_lead_time"
+                                if not minimum_lead_elapsed
+                                else "m15_prealert_not_current_for_validation"
+                            ),
+                            "minimum_lead_seconds": 240,
                         })
                         continue
 

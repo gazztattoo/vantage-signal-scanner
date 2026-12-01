@@ -741,8 +741,7 @@ select,button{border-radius:9px}
     <div><strong style="color:#b8ffd0">SEGUIMIENTO DE OPERACIÓN ACTIVO</strong><div id="manualTradeDetails" class="hint" style="margin-top:5px">Gedeón está vigilando tu operación.</div></div>
     <button type="button" id="closeManualTrade" style="padding:11px 14px;border:1px solid #ff7777;border-radius:10px;background:#401b1b;color:#ffd0d0;font-weight:800">YA CERRÉ LA OPERACIÓN · DETENER SEGUIMIENTO</button>
   </div>
-  <div style="margin-top:10px"><button type="button" id="updateManualTradeLevels" style="padding:10px 12px;border:1px solid #58a8ff;border-radius:10px;background:#142b40;color:#cce6ff;font-weight:800">ACTUALIZAR ENTRADA REAL Y SL INICIAL DE MT5</button></div>
-  <div id="manualTradeCloseStatus" class="hint" style="margin-top:8px">Gedeón vigila +1R y posibles giros. BiQuote es referencia: confirma niveles en MT5. No envía órdenes ni modifica tu SL.</div>
+  <div id="manualTradeCloseStatus" class="hint" style="margin-top:8px">Gedeón calcula +1R con la entrada y el SL originales de la señal que confirmaste. BiQuote es referencia, no precio de ejecución de Vantage. No envía órdenes ni modifica tu SL.</div>
 </section>
 
 <section class="grid" id="cards" aria-live="polite">
@@ -1049,20 +1048,12 @@ document.getElementById("cards").addEventListener("click",async event=>{
     const registration=await navigator.serviceWorker.ready;
     const subscription=await registration.pushManager.getSubscription();
     if(!subscription)throw new Error("Activa primero las notificaciones en este dispositivo.");
-    const actualEntryRaw=window.prompt("Introduce el precio REAL de ejecución que aparece en Vantage MT5:",button.dataset.entry);
-    if(actualEntryRaw===null)throw new Error("Registro cancelado; no se inició el seguimiento.");
-    const actualStopRaw=window.prompt("Introduce el STOP LOSS INICIAL que colocaste en MT5:",button.dataset.sl);
-    if(actualStopRaw===null)throw new Error("Registro cancelado; no se inició el seguimiento.");
-    const actualEntry=Number(String(actualEntryRaw).trim().replace(",","."));
-    const actualStop=Number(String(actualStopRaw).trim().replace(",","."));
-    if(!Number.isFinite(actualEntry)||actualEntry<=0||!Number.isFinite(actualStop)||actualStop<=0)throw new Error("Introduce precios numéricos válidos de MT5.");
-    if((button.dataset.side==="COMPRA"&&actualStop>=actualEntry)||(button.dataset.side==="VENTA"&&actualStop<=actualEntry))throw new Error("El SL inicial debe quedar por debajo de la entrada en COMPRA y por encima en VENTA.");
     const response=await fetch(API_BASE+"/api/trades/start",{
       method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({
         endpoint:subscription.endpoint,symbol:"XAU/USD",timeframe:button.dataset.timeframe,
-        side:button.dataset.side,entry_price:actualEntry,
-        stop_loss:actualStop,take_profit:button.dataset.tp,
+        side:button.dataset.side,entry_price:button.dataset.entry,
+        stop_loss:button.dataset.sl,take_profit:button.dataset.tp,
         candle_time:button.dataset.candle
       })
     });
@@ -1070,7 +1061,7 @@ document.getElementById("cards").addEventListener("click",async event=>{
     if(!response.ok)throw new Error(data.error||"No se pudo iniciar el seguimiento.");
     button.textContent="SEGUIMIENTO ACTIVO · GEDEÓN";
     button.style.background="#123b26";
-    if(status)status.textContent="Operación registrada con tu entrada real y SL inicial de MT5. Gedeón vigilará +1R y posibles giros usando BiQuote como referencia; confirma siempre en MT5. No ejecuta ni modifica órdenes.";
+    if(status)status.textContent="Seguimiento iniciado con los niveles originales de la señal validada de Gedeón. Vigilará +1R y posibles giros con cotización de referencia BiQuote. No ejecuta ni modifica órdenes.";
     await refreshManualTradePanel();
   }catch(error){
     button.disabled=false;
@@ -1094,54 +1085,12 @@ async function refreshManualTradePanel(){
     const trade=data.active_trade;
     if(!trade){panel.style.display="none";return;}
     panel.style.display="block";
-    details.textContent="XAU/USD · "+(trade.side==="COMPRA"?"COMPRA":"VENTA")+" · "+trade.timeframe+" · Entrada MT5 "+trade.entry_price+" · SL inicial "+trade.stop_loss+" · Estado "+trade.status+".";
-    const updateLevelsButton=document.getElementById("updateManualTradeLevels");
-    if(updateLevelsButton){
-      updateLevelsButton.dataset.tradeId=trade.id;
-      updateLevelsButton.disabled=!!trade.be_alert_sent_at;
-      updateLevelsButton.textContent=trade.be_alert_sent_at?"ALERTA +1R YA ENVIADA":"ACTUALIZAR ENTRADA REAL Y SL INICIAL DE MT5";
-    }
+    details.textContent="XAU/USD · "+(trade.side==="COMPRA"?"COMPRA":"VENTA")+" · "+trade.timeframe+" · Entrada señal "+trade.entry_price+" · SL inicial "+trade.stop_loss+" · Estado "+trade.status+".";
   }catch(error){
     panel.style.display="block";
     if(details)details.textContent=error.message||"No se pudo consultar el seguimiento activo.";
   }
 }
-document.getElementById("updateManualTradeLevels")?.addEventListener("click",async event=>{
-  const button=event.currentTarget;
-  if(button.disabled||!button.dataset.tradeId)return;
-  const status=document.getElementById("manualTradeCloseStatus");
-  try{
-    const registration=await navigator.serviceWorker.ready;
-    const subscription=await registration.pushManager.getSubscription();
-    if(!subscription)throw new Error("No hay notificaciones registradas en este dispositivo.");
-    const activeResponse=await fetch(API_BASE+"/api/trades/active?endpoint="+encodeURIComponent(subscription.endpoint));
-    const activeData=await activeResponse.json().catch(()=>({}));
-    if(!activeResponse.ok||!activeData.active_trade)throw new Error(activeData.error||"No se pudo consultar la operación activa.");
-    const trade=activeData.active_trade;
-    if(trade.be_alert_sent_at)throw new Error("La alerta +1R ya fue enviada; no se pueden cambiar los niveles.");
-    const entryRaw=window.prompt("Precio REAL de ejecución mostrado en Vantage MT5:",trade.entry_price);
-    if(entryRaw===null)return;
-    const stopRaw=window.prompt("STOP LOSS INICIAL colocado en MT5 (no el SL que muevas después):",trade.stop_loss);
-    if(stopRaw===null)return;
-    const entry=Number(String(entryRaw).trim().replace(",","."));
-    const stop=Number(String(stopRaw).trim().replace(",","."));
-    if(!Number.isFinite(entry)||entry<=0||!Number.isFinite(stop)||stop<=0)throw new Error("Introduce precios numéricos válidos.");
-    if((trade.side==="COMPRA"&&stop>=entry)||(trade.side==="VENTA"&&stop<=entry))throw new Error("El SL inicial está en el lado incorrecto respecto a la entrada.");
-    button.disabled=true;
-    const response=await fetch(API_BASE+"/api/trades/levels",{
-      method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({endpoint:subscription.endpoint,trade_id:trade.id,entry_price:entry,stop_loss:stop})
-    });
-    const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw new Error(data.error||"No se pudieron guardar los niveles.");
-    if(status)status.textContent="Niveles reales de MT5 guardados. La alerta +1R se calculará desde esta entrada y este SL inicial.";
-    await refreshManualTradePanel();
-  }catch(error){
-    if(status)status.textContent=error.message||"No se pudieron actualizar los niveles.";
-  }finally{
-    await refreshManualTradePanel();
-  }
-});
 document.getElementById("closeManualTrade")?.addEventListener("click",async buttonEvent=>{
   const button=buttonEvent.currentTarget;
   const status=document.getElementById("manualTradeCloseStatus");

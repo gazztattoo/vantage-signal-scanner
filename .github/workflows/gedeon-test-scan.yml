@@ -56,6 +56,15 @@ jobs:
             "https://global-signal-push-test.onrender.com/api/research/biquote/tick?symbol=XAU%2FUSD" \
             | jq '{accepted,bid,ask,mid,quote_age_seconds,provider,timestamp_utc}'
 
+      - name: Verify TEST push delivery to registered devices
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 60 \
+            -X POST \
+            https://global-signal-push-test.onrender.com/api/push/test \
+            | jq '{ok,sent,subscriptions_found,failures}'
+
       - name: Run Gedeon TEST scanner
         shell: bash
         env:

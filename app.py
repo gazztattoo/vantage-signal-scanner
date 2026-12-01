@@ -1811,13 +1811,17 @@ def push_test():
 
 
 def resolve_pending_signal_outcomes(symbol, interval, recent_candles):
-    """Resuelve solo con velas completas posteriores al instante real de la señal."""
+    """Follow every validated signal, even when the user did not take the trade.
+
+    Counterfactual results are replayed from the immutable signal levels and
+    closed BiQuote candles. They are never presented as the user's real P/L.
+    """
     if not recent_candles:
-        return {"resolved": 0, "expired": 0, "ambiguous": 0, "errors": 0}
+        return {"resolved": 0, "expired": 0, "no_entry": 0, "ambiguous": 0, "errors": 0}
     response = requests.get(
         SUPABASE_URL + "/rest/v1/signal_history",
         params={
-            "select": "id,direction,signal_at,candle_time,entry_price,stop_loss,take_profit,status",
+            "select": "id,signal_key,direction,signal_at,candle_time,entry_price,stop_loss,take_profit,status",
             "symbol": "eq." + symbol,
             "timeframe": "eq." + interval,
             "status": "eq.PENDIENTE",
@@ -1827,131 +1831,109 @@ def resolve_pending_signal_outcomes(symbol, interval, recent_candles):
         headers=supabase_headers(), timeout=15,
     )
     if response.status_code != 200:
-        return {"resolved": 0, "expired": 0, "ambiguous": 0, "errors": 1}
+        return {"resolved": 0, "expired": 0, "no_entry": 0, "ambiguous": 0, "errors": 1}
 
-    pending = response.json()
-    resolved = 0
-    expired = 0
-    ambiguous = 0
-    errors = 0
+    from learning_engine import evaluate_counterfactual_path
+    import hashlib
+
+    resolved = expired = no_entry = ambiguous = errors = 0
     interval_seconds = INTERVAL_MINUTES[interval] * 60
-    max_lifetime_candles = 24
-
-    for signal in pending:
+    normalized_candles = []
+    for candle in recent_candles:
         try:
-            # BiQuote adapter supplies openTime as UTC ISO timestamps. A candle
-            # is eligible only if its OPEN is at/after the next full boundary
-            # following signal_at; its OHLC therefore contains no pre-signal data.
+            candle_time = datetime.fromisoformat(str(candle["time"]).replace("Z", "+00:00"))
+            if candle_time.tzinfo is None:
+                candle_time = candle_time.replace(tzinfo=timezone.utc)
+            normalized_candles.append({
+                "time": candle_time.astimezone(timezone.utc),
+                "high": float(candle["high"]),
+                "low": float(candle["low"]),
+                "close": float(candle["close"]),
+            })
+        except (KeyError, TypeError, ValueError):
+            continue
+    normalized_candles.sort(key=lambda item: item["time"])
+
+    for signal in response.json():
+        try:
             raw_signal_at = signal.get("signal_at")
             if raw_signal_at:
                 signal_at = datetime.fromisoformat(str(raw_signal_at).replace("Z", "+00:00"))
                 if signal_at.tzinfo is None:
                     signal_at = signal_at.replace(tzinfo=timezone.utc)
             else:
-                # Legacy pending rows without signal_at: conservatively start
-                # after the candle_time bar has fully elapsed; never backfill
-                # with the partially elapsed candle.
                 signal_at = datetime.fromisoformat(str(signal["candle_time"]).replace("Z", "+00:00"))
                 if signal_at.tzinfo is None:
                     signal_at = signal_at.replace(tzinfo=timezone.utc)
                 signal_at += timedelta(seconds=interval_seconds)
 
-            signal_epoch = signal_at.astimezone(timezone.utc).timestamp()
-            first_eligible_epoch = (
-                math.ceil(signal_epoch / interval_seconds) * interval_seconds
-            )
+            first_eligible_epoch = math.ceil(
+                signal_at.astimezone(timezone.utc).timestamp() / interval_seconds
+            ) * interval_seconds
             first_eligible_time = datetime.fromtimestamp(first_eligible_epoch, timezone.utc)
-
-            stop = float(signal["stop_loss"])
-            target = float(signal["take_profit"])
-            entry_price = float(signal["entry_price"])
-            direction = signal["direction"]
-            outcome = None
-            closing_candle = None
-            candles_elapsed = 0
-
-            for candle in recent_candles:
-                candle_time = datetime.fromisoformat(str(candle["time"]).replace("Z", "+00:00"))
-                if candle_time.tzinfo is None:
-                    candle_time = candle_time.replace(tzinfo=timezone.utc)
-                candle_time = candle_time.astimezone(timezone.utc)
-                if candle_time < first_eligible_time:
-                    continue
-
-                candles_elapsed += 1
-                high = float(candle["high"])
-                low = float(candle["low"])
-                if direction == "COMPRA":
-                    hit_sl = low <= stop
-                    hit_tp = high >= target
-                else:
-                    hit_sl = high >= stop
-                    hit_tp = low <= target
-
-                if hit_sl and hit_tp:
-                    outcome, closing_candle = "AMBIGUA", candle
-                    break
-                if hit_sl:
-                    outcome, closing_candle = "SL", candle
-                    break
-                if hit_tp:
-                    outcome, closing_candle = "TP", candle
-                    break
-                if candles_elapsed >= max_lifetime_candles:
-                    closing_candle = candle
-                    outcome = "CADUCADA"
-                    break
-
-            if not outcome:
+            replay = evaluate_counterfactual_path(
+                signal["direction"],
+                float(signal["entry_price"]),
+                float(signal["stop_loss"]),
+                float(signal["take_profit"]),
+                normalized_candles,
+                first_eligible_time,
+                max_lifetime_candles=24,
+            )
+            if replay is None:
                 continue
 
-            close_time = datetime.fromisoformat(str(closing_candle["time"]).replace("Z", "+00:00"))
-            if close_time.tzinfo is None:
-                close_time = close_time.replace(tzinfo=timezone.utc)
-            close_time = close_time.astimezone(timezone.utc)
-            closed_at = datetime.fromtimestamp(
-                close_time.timestamp() + interval_seconds, timezone.utc
-            ).isoformat()
-            close_high = float(closing_candle["high"])
-            close_low = float(closing_candle["low"])
-            close_price = float(closing_candle["close"])
-            is_expired = outcome == "CADUCADA"
-            is_ambiguous = outcome == "AMBIGUA"
-            initial_risk = abs(entry_price - stop)
-            if initial_risk <= 0:
-                raise ValueError("Riesgo inicial inválido para calcular el resultado.")
-            expired_result_r = (
-                (close_price - entry_price) if direction == "COMPRA"
-                else (entry_price - close_price)
-            ) / initial_risk
-
-            if is_ambiguous:
+            status = replay["status"]
+            closing_time = replay["resolution_candle_time"]
+            closing_candle = next(
+                (bar for bar in normalized_candles if bar["time"] == closing_time), None
+            )
+            if closing_candle is None:
+                errors += 1
+                continue
+            is_no_entry = status == "NO_ENTRY"
+            is_ambiguous = status == "AMBIGUOUS"
+            is_expired = status in ("NO_ENTRY", "EXPIRED")
+            history_status = (
+                "AMBIGUA" if is_ambiguous
+                else "CADUCADA" if is_expired
+                else status
+            )
+            if is_no_entry:
                 result_source = (
-                    "AMBIGUA: la misma vela OHLC tocó TP y SL. "
-                    "El orden intravela no se puede determinar con estos datos; excluida de métricas."
+                    "NO_EJECUTADA: el precio no alcanzó la entrada original en 24 velas completas; "
+                    "no se atribuye TP, SL ni resultado R."
                 )
-            elif is_expired:
+            elif is_ambiguous:
                 result_source = (
-                    "CADUCADA tras 24 velas completas posteriores al instante de señal; "
-                    "resultado R calculado al cierre de la vela 24."
+                    "CONTRAFÁCTICA AMBIGUA: la misma vela OHLC tocó entrada y un nivel de salida, "
+                    "o tocó TP y SL; el orden intravela no puede determinarse."
+                )
+            elif status == "EXPIRED":
+                result_source = (
+                    "CONTRAFÁCTICA CADUCADA: entrada alcanzada, pero no hubo TP/SL en 24 velas; "
+                    "R calculada al cierre de la última vela."
                 )
             else:
                 result_source = (
-                    "Vela OHLC completa cuyo inicio es igual o posterior a la siguiente "
-                    "frontera temporal tras signal_at; no incluye tramo anterior a la señal."
+                    "CONTRAFÁCTICA BIQUOTE: seguimiento de la señal validada con niveles originales; "
+                    "entrada alcanzada antes de evaluar TP/SL. No representa una operación del usuario."
                 )
 
+            closed_at = (
+                closing_time + timedelta(seconds=interval_seconds)
+            ).isoformat()
             patch_data = {
-                "status": outcome,
-                "exit_price": None if is_ambiguous else (close_price if is_expired else (stop if outcome == "SL" else target)),
+                "status": history_status,
+                "exit_price": replay.get("exit_price"),
                 "closed_at": closed_at,
-                "result_r": None if is_ambiguous else (round(expired_result_r, 6) if is_expired else (2.0 if outcome == "TP" else -1.0)),
+                "result_r": replay.get("result_r"),
                 "result_source": result_source,
-                "closing_candle_time": close_time.isoformat(),
-                "closing_candle_high": close_high,
-                "closing_candle_low": close_low,
-                "closing_candle_close": close_price,
-                "candles_to_resolution": candles_elapsed,
+                "closing_candle_time": closing_time.isoformat(),
+                "closing_candle_high": closing_candle["high"],
+                "closing_candle_low": closing_candle["low"],
+                "closing_candle_close": closing_candle["close"],
+                "candles_to_resolution": replay["candles_observed"],
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
             patch = requests.patch(
@@ -1961,18 +1943,65 @@ def resolve_pending_signal_outcomes(symbol, interval, recent_candles):
                 json=patch_data,
                 timeout=15,
             )
-            if patch.status_code in (200, 204):
-                if is_ambiguous:                    ambiguous += 1
-                elif is_expired:
-                    expired += 1
-                else:
-                    resolved += 1
-            else:
+            if patch.status_code not in (200, 204):
                 errors += 1
+                continue
+
+            # Store the counterfactual path separately from any user-confirmed
+            # manual trade outcome on the same validated signal.
+            counterfactual = {
+                **replay,
+                "entry_candle_time": replay["entry_candle_time"].isoformat()
+                    if replay.get("entry_candle_time") else None,
+                "resolution_candle_time": closing_time.isoformat(),
+                "source": "BIQUOTE_CLOSED_CANDLES_COUNTERFACTUAL",
+                "reference_only": True,
+                "user_executed": False,
+                "levels": {
+                    "entry": float(signal["entry_price"]),
+                    "stop_loss": float(signal["stop_loss"]),
+                    "take_profit": float(signal["take_profit"]),
+                },
+            }
+            signal_key = signal.get("signal_key") or "|".join((
+                symbol, interval, signal["direction"], str(signal.get("candle_time") or "")
+            ))
+            case_key = hashlib.sha256((signal_key + "|VALIDATED").encode("utf-8")).hexdigest()
+            case_patch = requests.patch(
+                SUPABASE_URL + "/rest/v1/gss_test_learning_cases",
+                params={"case_key": "eq." + case_key},
+                headers={**supabase_headers(), "Prefer": "return=minimal"},
+                json={
+                    "counterfactual": counterfactual,
+                    "evaluated_at": datetime.now(timezone.utc).isoformat(),
+                },
+                timeout=8,
+            )
+            if case_patch.status_code not in (200, 204):
+                app.logger.warning(
+                    "Se resolvió señal contrafactual pero no se pudo actualizar su memoria case_key=%s http=%s",
+                    case_key, case_patch.status_code,
+                )
+
+            if is_ambiguous:
+                ambiguous += 1
+            elif is_no_entry:
+                no_entry += 1
+                expired += 1
+            elif is_expired:
+                expired += 1
+            else:
+                resolved += 1
         except (KeyError, TypeError, ValueError, requests.RequestException):
             errors += 1
 
-    return {"resolved": resolved, "expired": expired, "ambiguous": ambiguous, "errors": errors}
+    return {
+        "resolved": resolved,
+        "expired": expired,
+        "no_entry": no_entry,
+        "ambiguous": ambiguous,
+        "errors": errors,
+    }
 
 
 SIGNAL_CRON_SECRET = os.environ.get("SIGNAL_CRON_SECRET", "")

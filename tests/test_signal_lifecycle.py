@@ -92,11 +92,21 @@ class M15LifecycleTests(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertIn("cruzó", result["reason"])
 
-    def test_price_too_far_from_entry_waits(self):
+    def test_m5_can_validate_early_while_original_entry_is_still_ahead(self):
         far_quote = {**QUOTE, "bid": 3615.0, "ask": 3615.2}
         result = evaluate_m15_confirmation(self.context, M5, M30, far_quote, now=NOW)
-        self.assertFalse(result["valid"])
-        self.assertIn("lejos", result["reason"])
+        self.assertTrue(result["valid"])
+        self.assertEqual(result["entry"], 3613.0)
+        self.assertIn("original", result["reason"])
+
+    def test_early_m5_structure_uses_same_075_atr_prealert_window(self):
+        near_limit = {**M5_EARLY, "structure": {"near_direction": "SELL", "distance_atr": 0.70}}
+        accepted = evaluate_m15_confirmation(self.context, near_limit, M30, QUOTE, now=NOW)
+        self.assertTrue(accepted["valid"])
+        outside_limit = {**M5_EARLY, "structure": {"near_direction": "SELL", "distance_atr": 0.80}}
+        rejected = evaluate_m15_confirmation(self.context, outside_limit, M30, QUOTE, now=NOW)
+        self.assertFalse(rejected["valid"])
+        self.assertIn("0,75 ATR", rejected["reason"])
 
     def test_opposing_m30_blocks_confirmation(self):
         result = evaluate_m15_confirmation(

@@ -2008,9 +2008,10 @@ if ("serviceWorker" in navigator) {
       const rate=data.win_rate===null?"Sin muestra":number(data.win_rate*100,1)+"%";
       status.textContent="MEMORIA ACTIVA · "+rate+" de acierto verificado · "+esc(data.strategy_version||"versión TEST")+" · solo observación";
       const items=data.patterns||[];
-      patterns.innerHTML=items.length
+      const legacyLine='<div style="font-size:11px;color:var(--muted);margin-bottom:10px">MEMORIA HISTÓRICA SEPARADA · '+esc(number(data.legacy_cases_studied,0))+' registros antiguos · '+esc(number(data.legacy_verified_outcomes,0))+' resultados confirmados ('+esc(number(data.legacy_verified_losses,0))+' pérdidas). No se mezclan con la estrategia actual.</div>';
+      patterns.innerHTML=legacyLine+(items.length
         ?'<div style="font-weight:800;margin-bottom:8px">PATRONES REPETIDOS · MÍNIMO '+esc(data.minimum_pattern_sample)+' CASOS</div>'+items.map(p=>'<div style="padding:9px 0;border-top:1px solid var(--line,#30343b);font-size:12px"><strong>'+esc(p.dimension)+' · '+esc(p.value)+'</strong><div style="color:var(--muted);margin-top:3px">'+esc(p.sample_count)+' casos · '+esc(number(p.win_rate*100,1))+'% acierto · '+esc(p.average_r===null?"—":number(p.average_r,2)+" R")+' · '+esc(p.status)+'</div></div>').join("")
-        :'<div style="padding:10px;border-top:1px solid var(--line,#30343b);font-size:12px;color:var(--muted)">Todavía reuniendo una muestra suficiente. No se inventan patrones con pocos casos.</div>';
+        :'<div style="padding:10px;border-top:1px solid var(--line,#30343b);font-size:12px;color:var(--muted)">Todavía reuniendo una muestra suficiente. No se inventan patrones con pocos casos.</div>');
     }catch(error){
       status.textContent="APRENDIZAJE EN ESPERA · "+(error.message||"No se pudo consultar la memoria.");
     }finally{busy=false;}

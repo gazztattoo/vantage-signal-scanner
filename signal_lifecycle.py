@@ -180,9 +180,9 @@ def evaluate_m15_confirmation(
             m5.get("pre_signal_side") != side
             or structure.get("near_direction") != side
             or m5_score < 4
-            or distance_atr > 0.25
+            or distance_atr > 0.75
         ):
-            return reject("La estructura anticipada M5 aún no tiene confluencia suficiente.")
+            return reject("La estructura anticipada M5 aún no tiene confluencia suficiente (máximo 0,75 ATR).")
     elif (
         m5.get("signal") != expected_signal
         or m5.get("structure_trigger") in (None, "", "NONE", "PENDING")
@@ -226,20 +226,20 @@ def evaluate_m15_confirmation(
     if crossed:
         return reject("El precio ya cruzó la entrada M15; oportunidad descartada.")
     drift = abs(current - entry)
-    # Hard cap prevents a wide ATR from allowing a late chase of the market.
-    max_drift = min(0.50, max(0.05, 0.10 * atr_value))
-    if drift > max_drift:
-        return reject("El precio todavía está lejos de la zona de activación M15.")
+    # M5 validates the setup before the original stop is crossed. Do not require
+    # price to be within an arbitrary tiny distance of entry: the scanner runs
+    # every five minutes and that gate was making valid setups expire before
+    # confirmation. The immutable entry and no-chase rule remain unchanged.
 
     return {
         "valid": True,
-        "reason": "M5 confirma, M30 no contradice y el precio sigue junto al nivel M15.",
+        "reason": "M5 confirma la estructura, M30 no contradice y la entrada M15 original todavía no fue cruzada.",
         "entry": entry,
         "entry_type": "BUY_STOP" if side == "BUY" else "SELL_STOP",
         "stop_loss": float(prealert["stop_loss"]),
         "take_profit": float(prealert["take_profit"]),
         "reference_price": current,
         "drift": drift,
-        "max_drift": max_drift,
+        "validation_window_atr": 0.75,
         "opportunity_candle_time": prealert["candle_time"],
     }

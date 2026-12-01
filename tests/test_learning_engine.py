@@ -129,3 +129,66 @@ def test_learning_summary_separates_counterfactual_results_from_manual_results()
     assert report["counterfactual"]["entry_triggered"] == 1
     assert report["counterfactual"]["wins"] == 1
     assert report["counterfactual"]["no_entry"] == 1
+
+
+
+def test_error_diagnostics_only_flags_repeated_weaknesses_with_minimum_evidence():
+    from learning_engine import build_error_diagnostics
+
+    cases = []
+    for index in range(5):
+        cases.append({
+            "side": "SELL",
+            "context": {"regime": "RANGE", "primary_bias": "BEARISH"},
+            "counterfactual": {
+                "status": "SL" if index < 4 else "TP",
+                "result_r": -1 if index < 4 else 2,
+            },
+        })
+    cases.append({
+        "side": "BUY", "context": {"regime": "TREND"},
+        "counterfactual": {"status": "NO_ENTRY", "result_r": None},
+    })
+    report = build_error_diagnostics(cases)
+    assert report["evaluated_closed_signals"] == 5
+    assert report["no_entry_is_not_a_loss"] == 1
+    assert report["recurring_weaknesses"]
+    assert all(item["sample_count"] >= 5 for item in report["recurring_weaknesses"])
+    assert all(item["stop_out_rate"] >= 0.60 for item in report["recurring_weaknesses"])
+
+
+def test_similar_case_memory_isolated_by_strategy_version_and_uses_context():
+    from learning_engine import find_similar_cases
+
+    cases = [{
+        "case_key": "same-version",
+        "strategy_version": "gss-test-v1",
+        "decision_type": "VALIDATED",
+        "side": "SELL",
+        "timeframe": "15min",
+        "context": {
+            "primary_bias": "BEARISH",
+            "regime": "TREND",
+            "recent_impulse_direction": "BEARISH",
+            "structure": {"type": "BOS"},
+        },
+        "counterfactual": {"status": "SL", "result_r": -1},
+    }, {
+        "case_key": "legacy",
+        "strategy_version": "legacy-unversioned",
+        "decision_type": "VALIDATED",
+        "side": "SELL",
+        "context": {"primary_bias": "BEARISH"},
+        "counterfactual": {"status": "TP", "result_r": 2},
+    }]
+    found = find_similar_cases({
+        "side": "SELL",
+        "primary_bias": "BEARISH",
+        "regime": "TREND",
+        "recent_impulse_direction": "BEARISH",
+        "structure": {"type": "BOS"},
+    }, cases, "gss-test-v1")
+    assert len(found) == 1
+    assert found[0]["case_key"] == "same-version"
+    assert found[0]["similarity"] == 1.0
+    assert found[0]["counterfactual_status"] == "SL"

@@ -3544,3 +3544,141 @@ def push_scan():
         "trade_monitor": trade_monitor_results,
         "checks": results,
     })
+
+# ---------------------------------------------------------------------------
+# Gedeon Learning Intelligence (TEST only): persistent market memory.
+# It records observations but never changes the signal strategy or places orders.
+# ---------------------------------------------------------------------------
+@app.after_request
+def record_gss_learning_observation(response):
+    if request.path != "/api/analysis" or response.status_code != 200:
+        return response
+    if DATA_MODE != "biquote" or not BIQUOTE_RESEARCH_ENABLED:
+        return response
+    try:
+        payload = response.get_json(silent=True) or {}
+        candle_time = payload.get("candle_time")
+        symbol = payload.get("symbol")
+        timeframe = payload.get("interval") or payload.get("timeframe")
+        if not candle_time or symbol != "XAU/USD" or timeframe not in ("5min", "15min", "30min"):
+            return response
+        import hashlib
+        signal = str(payload.get("signal") or "WAIT").upper()
+        pre_signal = bool(payload.get("pre_signal"))
+        decision_type = "PREALERT" if pre_signal else (
+            "VALIDATED" if signal in ("BUY", "SELL") else "OBSERVATION"
+        )
+        side = (
+            str(payload.get("pre_signal_side") or "").upper() if pre_signal
+            else signal if signal in ("BUY", "SELL")
+            else str((payload.get("wait_diagnostics") or {}).get("best_side") or "").upper()
+        )
+        if side not in ("BUY", "SELL"):
+            side = None
+        context = {
+            "primary_bias": payload.get("primary_bias"),
+            "mtf": payload.get("mtf") or {},
+            "regime": payload.get("regime"),
+            "structure": payload.get("structure") or {},
+            "recent_impulse_direction": payload.get("recent_impulse_direction"),
+            "score": payload.get("score"),
+            "buy_score": payload.get("buy_score"),
+            "sell_score": payload.get("sell_score"),
+            "side_diagnostics": payload.get("side_diagnostics") or {},
+            "wait_diagnostics": payload.get("wait_diagnostics") or {},
+            "rsi14": payload.get("rsi14"),
+            "adx14": payload.get("adx14"),
+            "atr14": payload.get("atr14"),
+            "macd_histogram": payload.get("macd_histogram"),
+            "price": payload.get("price"),
+            "entry": payload.get("entry"),
+            "planned_entry": payload.get("planned_entry"),
+            "stop_loss": payload.get("stop_loss"),
+            "take_profit": payload.get("take_profit"),
+            "planned_stop_loss": payload.get("planned_stop_loss"),
+            "planned_take_profit": payload.get("planned_take_profit"),
+            "candle_age_minutes": payload.get("candle_age_minutes"),
+            "provider": payload.get("provider"),
+            "reference_only": True,
+            "execution_price": False,
+        }
+        reason = str(payload.get("reason") or payload.get("status_code") or "")[:1200]
+        identity = "|".join((symbol, timeframe, str(candle_time), decision_type, side or "NONE"))
+        case_key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        requests.post(
+            SUPABASE_URL + "/rest/v1/gss_test_learning_cases",
+            params={"on_conflict": "case_key"},
+            headers={**supabase_headers(), "Prefer": "resolution=merge-duplicates,return=minimal"},
+            json={
+                "case_key": case_key,
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "decision_type": decision_type,
+                "side": side,
+                "strategy_version": os.environ.get("GSS_STRATEGY_VERSION", "gss-test-v1"),
+                "data_source": "BIQUOTE_REFERENCE",
+                "context": context,
+                "decision_reason": reason,
+            },
+            timeout=4,
+        )
+    except Exception:
+        app.logger.exception("No se pudo guardar una observación de aprendizaje TEST.")
+    return response
+
+
+def _learning_access_ok():
+    authorization = request.headers.get("Authorization", "")
+    if not authorization.startswith("Bearer "):
+        return False
+    try:
+        token_data = access_serializer().loads(
+            authorization[7:].strip(), max_age=TOKEN_MAX_AGE_SECONDS
+        )
+        return token_data.get("access") is True
+    except (SignatureExpired, BadSignature, RuntimeError):
+        return False
+
+
+@app.route("/api/learning/summary", methods=["GET"])
+def learning_summary():
+    if not _learning_access_ok():
+        return jsonify({"error": "Acceso no autorizado."}), 401
+    if DATA_MODE != "biquote" or not BIQUOTE_RESEARCH_ENABLED:
+        return jsonify({
+            "available": False,
+            "mode": "DISABLED",
+            "message": "El aprendizaje requiere datos reales de referencia BiQuote en TEST.",
+        }), 503
+    try:
+        cases_response = requests.get(
+            SUPABASE_URL + "/rest/v1/gss_test_learning_cases",
+            params={
+                "select": "decision_type,side,strategy_version,context,outcome_status,outcome_r,outcome_source,created_at",
+                "order": "created_at.desc",
+                "limit": "500",
+            },
+            headers=supabase_headers(),
+            timeout=8,
+        )
+        patterns_response = requests.get(
+            SUPABASE_URL + "/rest/v1/gss_test_learning_patterns",
+            params={"select": "*", "order": "updated_at.desc", "limit": "30"},
+            headers=supabase_headers(),
+            timeout=8,
+        )
+        if cases_response.status_code != 200 or patterns_response.status_code != 200:
+            raise RuntimeError("No se pudo consultar la memoria de aprendizaje TEST.")
+        from learning_engine import build_learning_summary
+        report = build_learning_summary(cases_response.json(), patterns_response.json())
+        report.update({
+            "available": True,
+            "mode": "OBSERVATION_ONLY",
+            "strategy_version": os.environ.get("GSS_STRATEGY_VERSION", "gss-test-v1"),
+            "last_updated": datetime.now(timezone.utc).isoformat(),
+            "message": "Memoria activa. Las mejoras no se aplican automáticamente.",
+        })
+        return jsonify(report), 200
+    except (requests.RequestException, RuntimeError, ValueError):
+        app.logger.exception("No se pudo construir el resumen de aprendizaje TEST.")
+        return jsonify({"available": False, "error": "Memoria de aprendizaje temporalmente no disponible."}), 502

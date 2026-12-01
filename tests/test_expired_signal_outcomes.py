@@ -52,14 +52,14 @@ class ExpiredSignalOutcomeTests(unittest.TestCase):
 
     def test_expired_buy_is_marked_to_market(self):
         result, payload = self.run_case("COMPRA", 105.0)
-        self.assertEqual(result, {"resolved": 0, "expired": 1, "ambiguous": 0, "errors": 0})
+        self.assertEqual(result, {"resolved": 0, "expired": 1, "no_entry": 0, "ambiguous": 0, "errors": 0})
         self.assertEqual(payload["status"], "CADUCADA")
         self.assertEqual(payload["exit_price"], 105.0)
         self.assertEqual(payload["result_r"], 0.5)
 
     def test_expired_sell_is_marked_to_market(self):
         result, payload = self.run_case("VENTA", 95.0)
-        self.assertEqual(result, {"resolved": 0, "expired": 1, "ambiguous": 0, "errors": 0})
+        self.assertEqual(result, {"resolved": 0, "expired": 1, "no_entry": 0, "ambiguous": 0, "errors": 0})
         self.assertEqual(payload["exit_price"], 95.0)
         self.assertEqual(payload["result_r"], 0.5)
 
@@ -100,9 +100,12 @@ class ExpiredSignalOutcomeTests(unittest.TestCase):
         with patch.object(app.requests, "get", return_value=pending_response):
             with patch.object(app.requests, "patch", return_value=Mock(status_code=204)) as patch_call:
                 result = app.resolve_pending_signal_outcomes("EUR/USD", "5min", candles)
-        self.assertEqual(result, {"resolved": 1, "expired": 0, "ambiguous": 0, "errors": 0})
+        # The first fully eligible candle touched both the original entry and SL.
+        # OHLC cannot prove which happened first, so the conservative result is ambiguous.
+        self.assertEqual(result, {"resolved": 0, "expired": 0, "no_entry": 0, "ambiguous": 1, "errors": 0})
         payload = patch_call.call_args.kwargs["json"]
-        self.assertEqual(payload["status"], "SL")
+        self.assertEqual(payload["status"], "AMBIGUA")
+        self.assertIsNone(payload["result_r"])
         self.assertEqual(payload["candles_to_resolution"], 1)
         self.assertEqual(payload["closing_candle_time"], "2026-10-01T00:05:00+00:00")
 
@@ -122,7 +125,7 @@ class ExpiredSignalOutcomeTests(unittest.TestCase):
         with patch.object(app.requests, "get", return_value=pending_response):
             with patch.object(app.requests, "patch", return_value=Mock(status_code=204)) as patch_call:
                 result = app.resolve_pending_signal_outcomes("EUR/USD", "5min", candles)
-        self.assertEqual(result, {"resolved": 0, "expired": 0, "ambiguous": 1, "errors": 0})
+        self.assertEqual(result, {"resolved": 0, "expired": 0, "no_entry": 0, "ambiguous": 1, "errors": 0})
         payload = patch_call.call_args.kwargs["json"]
         self.assertEqual(payload["status"], "AMBIGUA")
         self.assertIsNone(payload["result_r"])

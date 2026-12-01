@@ -2410,6 +2410,7 @@ def monitor_test_manual_trades(check_candles=True, check_quotes=True):
         outcomes = []
         for trade in active.json():
             interval = trade["timeframe"]
+            quote_monitor_details = {"quote_status":"not_checked"}
             try:
                 if check_quotes:
                     # Check live reference Bid/Ask on every cron pass. This adds an
@@ -2422,6 +2423,14 @@ def monitor_test_manual_trades(check_candles=True, check_quotes=True):
                                 tick.get("bid"), tick.get("ask")
                             )
                             if adverse.get("eligible"):
+                                quote_monitor_details = {
+                                    "quote_status":"fresh_reference_quote",
+                                    "reference_price":adverse["reference_price"],
+                                    "adverse_r":round(adverse["adverse_r"],4),
+                                    "early_warning_threshold_met":adverse["early_warning"],
+                                    "sl_proximity_threshold_met":adverse["sl_proximity"],
+                                    "distance_to_stop":round(adverse["distance_to_stop"],4),
+                                }
                                 if adverse.get("early_warning") and not trade.get("adverse_warning_sent_at"):
                                     risk_r = adverse["adverse_r"]
                                     alert_status = _send_test_trade_one_shot(
@@ -2506,10 +2515,11 @@ def monitor_test_manual_trades(check_candles=True, check_quotes=True):
                                                     raise
                     except Exception:
                         app.logger.exception("No se pudo evaluar cotización de riesgo TEST trade_id=%s",trade.get("id"))
+                        quote_monitor_details = {"quote_status":"reference_quote_unavailable"}
                         outcomes.append({"trade_id":trade.get("id"),"status":"reference_quote_unavailable"})
-    
+
                 if not check_candles:
-                    outcomes.append({"trade_id":trade["id"],"status":"quote_monitor_only"})
+                    outcomes.append({"trade_id":trade["id"],"status":"quote_monitor_only",**quote_monitor_details})
                     continue
 
                 with app.test_client() as client:

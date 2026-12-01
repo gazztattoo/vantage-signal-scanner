@@ -35,6 +35,14 @@ jobs:
           echo "::add-mask::${OIDC_TOKEN}"
           echo "token=${OIDC_TOKEN}" >> "${GITHUB_OUTPUT}"
 
+      - name: Inspect current M15 real-data setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 60 \
+            "https://global-signal-push-test.onrender.com/api/analysis?symbol=XAU%2FUSD&interval=15min" \
+            | jq '{signal,reason,price,entry,planned_entry,stop_loss,take_profit,planned_stop_loss,planned_take_profit,pre_signal,pre_signal_side,primary_bias,score,buy_score,sell_score,quality_grade,candle_time,candle_age_minutes,provider,reference_only,execution_price,structure,wait_diagnostics,side_diagnostics}'
+
       - name: Run Gedeon TEST scanner
         shell: bash
         env:

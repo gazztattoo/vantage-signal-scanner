@@ -1,0 +1,47 @@
+name: Gedeon TEST notification diagnostic
+
+on:
+  push:
+    branches: [push-test]
+    paths:
+      - ".github/workflows/gedeon-test-notification-diagnostic.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gedeon-test-notification-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check TEST service configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 30 \
+            https://global-signal-push-test.onrender.com/api/access/status \
+            | jq '{service,data_mode,provider_configured,automatic_push_scan_enabled,push_alerts_enabled,automatic_push_timeframes,automatic_push_symbols,storage_configured,push_configuration}'
+
+      - name: Check live BiQuote tick
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 30 \
+            "https://global-signal-push-test.onrender.com/api/research/biquote/tick?symbol=XAU%2FUSD" \
+            | jq '{accepted,bid,ask,mid,quote_age_seconds,provider,timestamp_utc,reason}'
+
+      - name: Send one explicit push test to registered devices
+        shell: bash
+        run: |
+          set -euo pipefail
+          RESPONSE="$(curl --silent --show-error --max-time 30 \
+            -X POST \
+            -H "Content-Type: application/json" \
+            --data '{}' \
+            https://global-signal-push-test.onrender.com/api/push/test)"
+          echo "$RESPONSE" | jq '{ok,sent,subscriptions_found,failures,error}'
+          echo "$RESPONSE" | jq -e '.ok == true and (.sent // 0) > 0' >/dev/null

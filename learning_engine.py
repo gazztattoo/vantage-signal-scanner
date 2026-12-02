@@ -120,6 +120,69 @@ def evaluate_counterfactual_path(
             }
     return None
 
+def measure_pre_entry_excursion(
+    direction: str,
+    entry: float,
+    stop: float,
+    candles: list[dict],
+    first_eligible_time,
+) -> dict | None:
+    """Measure adverse movement while a validated stop-entry remains untriggered.
+
+    This is a market-path diagnostic, not trade P/L or a simulated stop-out.
+    It is intentionally separate from TP/SL counterfactual outcomes.
+    """
+    if direction not in ("COMPRA", "VENTA") or entry <= 0 or stop <= 0:
+        raise ValueError("Invalid pre-entry observation levels.")
+    risk = abs(entry - stop)
+    if risk <= 0:
+        raise ValueError("Invalid pre-entry risk.")
+    eligible = [
+        candle for candle in (candles or [])
+        if candle["time"] >= first_eligible_time
+    ]
+    if not eligible:
+        return None
+
+    max_adverse_distance = 0.0
+    worst_price = None
+    latest_close = None
+    latest_time = None
+    for candle in eligible:
+        high, low = float(candle["high"]), float(candle["low"])
+        close = float(candle["close"])
+        entry_touched = high >= entry if direction == "COMPRA" else low <= entry
+        if entry_touched:
+            return None
+        adverse_distance = (
+            max(0.0, entry - low) if direction == "COMPRA"
+            else max(0.0, high - entry)
+        )
+        if adverse_distance > max_adverse_distance:
+            max_adverse_distance = adverse_distance
+            worst_price = low if direction == "COMPRA" else high
+        latest_close = close
+        latest_time = candle["time"]
+
+    close_distance = (
+        latest_close - entry if direction == "COMPRA"
+        else entry - latest_close
+    )
+    return {
+        "status": "WATCHING_NO_ENTRY",
+        "entry_triggered": False,
+        "candles_observed": len(eligible),
+        "pre_entry_max_adverse_distance": round(max_adverse_distance, 6),
+        "pre_entry_max_adverse_r": round(max_adverse_distance / risk, 6),
+        "pre_entry_worst_price": worst_price,
+        "pre_entry_close_distance": round(close_distance, 6),
+        "pre_entry_close_distance_r": round(close_distance / risk, 6),
+        "last_observed_candle_time": latest_time,
+        "is_trade_pnl": False,
+        "is_stop_out": False,
+    }
+
+
 def build_learning_summary(
     cases: list[dict],
     patterns: list[dict] | None = None,

@@ -698,112 +698,145 @@ def _gss_parse_aware_time(value):
         return None
 
 
-def _gss_capability_statistical_memory():
+def _gss_capability_statistical_memory(current_context=None):
     now_mono = time.monotonic()
     cached = GSS_CAPABILITY_MEMORY_CACHE.get("payload")
     if cached and now_mono - GSS_CAPABILITY_MEMORY_CACHE["stored_at"] < GSS_CAPABILITY_MEMORY_TTL_SECONDS:
-        return dict(cached)
-    response = requests.get(
-        SUPABASE_URL + "/rest/v1/gss_test_learning_cases",
-        params={
-            "select": "case_key,timeframe,side,decision_type,context,outcome_status,outcome_source,counterfactual,created_at",
-            "symbol": "eq.XAU/USD",
-            "order": "created_at.desc",
-            "limit": "500",
-        },
-        headers=supabase_headers(),
-        timeout=8,
-    )
-    if response.status_code != 200:
-        raise RuntimeError("No se pudo consultar la memoria estadística TEST.")
-    cases = response.json()
-    timeframe_map = {"5min": "M5", "15min": "M15", "30min": "M30"}
-    records = []
-    cf_counts = {"evaluated": 0, "tp": 0, "sl": 0, "no_entry": 0, "expired": 0, "ambiguous": 0}
-    for row in cases:
-        cf = row.get("counterfactual") if isinstance(row.get("counterfactual"), dict) else {}
-        cf_status = str(cf.get("status") or "").upper()
-        if cf_status in ("TP", "SL", "NO_ENTRY", "EXPIRED", "AMBIGUOUS"):
-            cf_counts["evaluated"] += 1
-            if cf_status == "TP":
-                cf_counts["tp"] += 1
-            elif cf_status == "SL":
-                cf_counts["sl"] += 1
-            elif cf_status == "NO_ENTRY":
-                cf_counts["no_entry"] += 1
-            elif cf_status == "EXPIRED":
-                cf_counts["expired"] += 1
-            elif cf_status == "AMBIGUOUS":
-                cf_counts["ambiguous"] += 1
-
-        if row.get("decision_type") != "VALIDATED":
-            continue
-        timeframe = timeframe_map.get(row.get("timeframe"))
-        side = str(row.get("side") or "").upper()
-        context = row.get("context") if isinstance(row.get("context"), dict) else {}
-        observed_at = _gss_parse_aware_time(row.get("created_at") or context.get("candle_time"))
-        entry = context.get("planned_entry") or context.get("entry")
-        stop_loss = context.get("planned_stop_loss") or context.get("stop_loss")
-        take_profit = context.get("planned_take_profit") or context.get("take_profit")
-        if (
-            timeframe is None or side not in ("BUY", "SELL") or observed_at is None
-            or any(value is None for value in (entry, stop_loss, take_profit))
-        ):
-            continue
-        try:
-            entry, stop_loss, take_profit = float(entry), float(stop_loss), float(take_profit)
-            if min(entry, stop_loss, take_profit) <= 0:
-                continue
-        except (TypeError, ValueError):
-            continue
-
-        # Only user/broker-confirmed labels count as real executed outcomes.
-        # Candle replay estimates are kept in the separate counterfactual bucket.
-        source = str(row.get("outcome_source") or "").upper()
-        status = str(row.get("outcome_status") or "").upper()
-        outcome = "OPEN"
-        if source.startswith(("USER_CONFIRMED", "BROKER_CONFIRMED")):
-            if status == "WIN":
-                outcome = "TP"
-            elif status == "LOSS":
-                outcome = "SL"
-        regime = str(context.get("regime") or "UNKNOWN")
-        executed = (
-            cf.get("manual_trade_tracking") == "REGISTERED"
-            or source.startswith(("USER_CONFIRMED", "BROKER_CONFIRMED"))
+        summary = dict(cached)
+        cases = GSS_CAPABILITY_MEMORY_CACHE.get("cases") or []
+    else:
+        response = requests.get(
+            SUPABASE_URL + "/rest/v1/gss_test_learning_cases",
+            params={
+                "select": "case_key,timeframe,side,decision_type,strategy_version,context,outcome_status,outcome_source,counterfactual,created_at",
+                "symbol": "eq.XAU/USD",
+                "order": "created_at.desc",
+                "limit": "500",
+            },
+            headers=supabase_headers(),
+            timeout=8,
         )
-        try:
-            records.append(GedeonSignalRecord(
-                signal_id=str(row.get("case_key") or row.get("created_at")),
-                timeframe=timeframe,
-                side=side,
-                observed_at=observed_at,
-                entry=entry,
-                stop_loss=stop_loss,
-                take_profit=take_profit,
-                regime=regime,
-                outcome=outcome,
-                user_executed=bool(executed),
-            ))
-        except (TypeError, ValueError):
-            continue
+        if response.status_code != 200:
+            raise RuntimeError("No se pudo consultar la memoria estadística TEST.")
+        cases = response.json()
+        current_version = os.environ.get("GSS_STRATEGY_VERSION", "gss-test-v1")
+        active_cases = [row for row in cases if row.get("strategy_version") == current_version]
+        legacy_cases = [row for row in cases if row.get("strategy_version") != current_version]
+        timeframe_map = {"5min": "M5", "15min": "M15", "30min": "M30"}
+        records = []
+        cf_counts = {"evaluated": 0, "tp": 0, "sl": 0, "no_entry": 0, "expired": 0, "ambiguous": 0}
+        for row in active_cases:
+            cf = row.get("counterfactual") if isinstance(row.get("counterfactual"), dict) else {}
+            cf_status = str(cf.get("status") or "").upper()
+            if cf_status in ("TP", "SL", "NO_ENTRY", "EXPIRED", "AMBIGUOUS"):
+                cf_counts["evaluated"] += 1
+                if cf_status == "TP":
+                    cf_counts["tp"] += 1
+                elif cf_status == "SL":
+                    cf_counts["sl"] += 1
+                elif cf_status == "NO_ENTRY":
+                    cf_counts["no_entry"] += 1
+                elif cf_status == "EXPIRED":
+                    cf_counts["expired"] += 1
+                elif cf_status == "AMBIGUOUS":
+                    cf_counts["ambiguous"] += 1
 
-    summary = gedeon_statistical_memory(records, minimum_sample=30)
+            if row.get("decision_type") != "VALIDATED":
+                continue
+            timeframe = timeframe_map.get(row.get("timeframe"))
+            side = str(row.get("side") or "").upper()
+            context = row.get("context") if isinstance(row.get("context"), dict) else {}
+            observed_at = _gss_parse_aware_time(row.get("created_at") or context.get("candle_time"))
+            entry = context.get("planned_entry") or context.get("entry")
+            stop_loss = context.get("planned_stop_loss") or context.get("stop_loss")
+            take_profit = context.get("planned_take_profit") or context.get("take_profit")
+            if (
+                timeframe is None or side not in ("BUY", "SELL") or observed_at is None
+                or any(value is None for value in (entry, stop_loss, take_profit))
+            ):
+                continue
+            try:
+                entry, stop_loss, take_profit = float(entry), float(stop_loss), float(take_profit)
+                if min(entry, stop_loss, take_profit) <= 0:
+                    continue
+            except (TypeError, ValueError):
+                continue
+
+            # Only user/broker-confirmed labels count as real executed outcomes.
+            # Candle replay estimates are kept in the separate counterfactual bucket.
+            source = str(row.get("outcome_source") or "").upper()
+            status = str(row.get("outcome_status") or "").upper()
+            outcome = "OPEN"
+            if source.startswith(("USER_CONFIRMED", "BROKER_CONFIRMED")):
+                if status == "WIN":
+                    outcome = "TP"
+                elif status == "LOSS":
+                    outcome = "SL"
+            regime = str(context.get("regime") or "UNKNOWN")
+            executed = (
+                cf.get("manual_trade_tracking") == "REGISTERED"
+                or source.startswith(("USER_CONFIRMED", "BROKER_CONFIRMED"))
+            )
+            try:
+                records.append(GedeonSignalRecord(
+                    signal_id=str(row.get("case_key") or row.get("created_at")),
+                    timeframe=timeframe,
+                    side=side,
+                    observed_at=observed_at,
+                    entry=entry,
+                    stop_loss=stop_loss,
+                    take_profit=take_profit,
+                    regime=regime,
+                    outcome=outcome,
+                    user_executed=bool(executed),
+                ))
+            except (TypeError, ValueError):
+                continue
+
+        summary = gedeon_statistical_memory(records, minimum_sample=30)
+        legacy_verified = [
+            row for row in legacy_cases
+            if row.get("outcome_status") in ("WIN", "LOSS")
+            and str(row.get("outcome_source") or "").upper().startswith(("USER_CONFIRMED", "BROKER_CONFIRMED"))
+        ]
+        summary.update({
+            "available": True,
+            "source": "gss_test_learning_cases",
+            "cases_available": len(cases),
+            "current_version_cases": len(active_cases),
+            "legacy_cases_separated": len(legacy_cases),
+            "legacy_verified_outcomes_separated": len(legacy_verified),
+            "validated_cases_with_levels": len(records),
+            "counterfactual_followup": {
+                **cf_counts,
+                "no_entry_is_not_a_loss": True,
+                "counts_are_not_user_pnl": True,
+            },
+            "real_outcomes_policy": "Solo resultados USER_CONFIRMED o BROKER_CONFIRMED de la versión actual cuentan como operaciones ejecutadas.",
+            "counterfactual_policy": "El replay por velas se informa aparte; no se mezcla con P/L real.",
+            "similar_case_policy": "Solo compara señales validadas de la misma versión de estrategia; los registros antiguos se mantienen separados.",
+        })
+        GSS_CAPABILITY_MEMORY_CACHE.update({
+            "stored_at": now_mono, "payload": summary, "cases": cases,
+        })
+
+    current_version = os.environ.get("GSS_STRATEGY_VERSION", "gss-test-v1")
+    similar_cases = []
+    if isinstance(current_context, dict) and str(current_context.get("side") or "").upper() in ("BUY", "SELL"):
+        try:
+            from learning_engine import find_similar_cases
+            similar_cases = find_similar_cases(
+                current_context, cases, strategy_version=current_version, limit=5
+            )
+        except (ImportError, TypeError, ValueError):
+            app.logger.exception("No se pudo comparar la señal actual con la memoria de casos similares.")
     summary.update({
-        "available": True,
-        "source": "gss_test_learning_cases",
-        "cases_available": len(cases),
-        "validated_cases_with_levels": len(records),
-        "counterfactual_followup": {
-            **cf_counts,
-            "no_entry_is_not_a_loss": True,
-            "counts_are_not_user_pnl": True,
-        },
-        "real_outcomes_policy": "Solo resultados USER_CONFIRMED o BROKER_CONFIRMED cuentan como operaciones ejecutadas.",
-        "counterfactual_policy": "El replay por velas se informa aparte; no se mezcla con P/L real.",
+        "current_strategy_version": current_version,
+        "similar_cases": similar_cases,
+        "similar_case_count": len(similar_cases),
+        "similar_case_status": "MATCHES_FOUND" if similar_cases else "NO_COMPARABLE_CASES_YET",
     })
-    GSS_CAPABILITY_MEMORY_CACHE.update({"stored_at": now_mono, "payload": summary})
-    return dict(summary)
+    return summary
 
 
 def build_gedeon_capabilities(payload):
@@ -875,8 +908,22 @@ def build_gedeon_capabilities(payload):
         "verification_basis": "Live calendar record with valid time/title/currency/high-impact fields; not independently cross-checked.",
     })
 
+    current_side = (
+        str(payload.get("pre_signal_side") or "").upper()
+        if payload.get("pre_signal") else
+        "BUY" if str(payload.get("signal") or "").upper() in ("BUY", "COMPRA") else
+        "SELL" if str(payload.get("signal") or "").upper() in ("SELL", "VENTA") else
+        ""
+    )
+    current_context = {
+        "side": current_side,
+        "primary_bias": payload.get("primary_bias"),
+        "regime": payload.get("regime"),
+        "recent_impulse_direction": payload.get("recent_impulse_direction"),
+        "structure": payload.get("structure") or {},
+    }
     try:
-        memory = _gss_capability_statistical_memory()
+        memory = _gss_capability_statistical_memory(current_context)
     except (requests.RequestException, RuntimeError, ValueError, TypeError) as exc:
         app.logger.warning("Gedeon statistical memory unavailable: %s", str(exc)[:180])
         memory = {"available": False, "error": str(exc)[:180], "automatic_strategy_changes": False}

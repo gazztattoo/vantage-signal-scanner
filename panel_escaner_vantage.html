@@ -1834,6 +1834,8 @@ pushToggleButton.addEventListener("click",async()=>{
       pushStatus.textContent="Notificaciones activadas y actualizadas en este dispositivo";
     }
   }catch(error){pushStatus.textContent=error.message||"No se pudo cambiar el estado de las notificaciones.";}
+  finally{await restorePushState();}
+});
 pushTestButton.addEventListener("click",async()=>{
   pushTestButton.disabled=true;
   pushTestButton.textContent="Enviando…";
@@ -1856,8 +1858,7 @@ pushTestButton.addEventListener("click",async()=>{
     pushTestButton.textContent="📨 Enviar prueba";
   }
 });
-  finally{await restorePushState();}
-});</script>
+</script>
 
 <script>
 if ("serviceWorker" in navigator) {

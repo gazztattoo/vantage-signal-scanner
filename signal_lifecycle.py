@@ -213,6 +213,17 @@ def evaluate_m15_confirmation(
         return reject("No se pudo verificar la frescura de M5.")
     if m5_age < -2 or m5_age > 7:
         return reject("La confirmación M5 está desactualizada.")
+    # candle_time is the OPEN time of the last closed M5 candle. Its close
+    # must be at or after the M15 candle close; otherwise M5 is confirming
+    # with information that predates the setup's completed M15 candle.
+    m5_candle_open = _stamp(m5.get("candle_time"))
+    m5_candle_close = (
+        m5_candle_open + timedelta(minutes=5) if m5_candle_open else None
+    )
+    if m5_candle_close is None:
+        return reject("No se pudo verificar la hora de cierre de la vela M5.")
+    if m5_candle_close.astimezone(timezone.utc) < candle_close.astimezone(timezone.utc):
+        return reject("La vela M5 es anterior al cierre de M15; falta confirmación temporal válida.")
 
     # M30 is contextual only: it must never veto a valid M15 + M5 setup.
     # Its bias can legitimately lag during intraday reversals, and requiring it

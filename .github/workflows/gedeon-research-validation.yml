@@ -33,3 +33,4 @@ jobs:
         run: |
           python -m unittest discover -s tests -p 'test_gold_liquidity_research.py' -v
           python -m unittest discover -s tests -p 'test_gold_strategy_backtest*.py' -v
+          python -m unittest discover -s tests -p 'test_gold_gedeon_capabilities.py' -v

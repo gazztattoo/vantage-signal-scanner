@@ -217,7 +217,7 @@ jobs:
                   }))
     
           panel_url = panel + "/panel_escaner_vantage.html"
-          html = get_text_until(panel_url, '<select id="interval" aria-label="Seleccionar temporalidad">')
+          html = get_text_until(panel_url, "REVISIÓN DE MEJORAS")
           worker = get_text_until(panel + "/service-worker.js", "global-signal-scanner-shell-v40")
           require("XAU/USD" in html and "goldNewsEvents" in html, "Panel is missing the gold/news UI")
           require('id="gedeonCapabilities"' in html and "CINCO CAPACIDADES CONECTADAS" in html,

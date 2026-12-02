@@ -1758,57 +1758,50 @@ def push_unsubscribe():
 
 @app.route("/api/push/test", methods=["POST"])
 def push_test():
+    # A test push must target only the browser that requested it. The endpoint
+    # is the per-device subscription identifier; never broadcast a test.
+    payload = request.get_json(silent=True) or {}
+    endpoint = payload.get("endpoint")
+    if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
+        return jsonify({"error": "Falta una suscripción válida de este dispositivo."}), 400
     try:
         response = requests.get(
-            SUPABASE_URL + "/rest/v1/push_subscriptions?select=subscription",
+            SUPABASE_URL + "/rest/v1/push_subscriptions",
+            params={
+                "select": "subscription",
+                "endpoint": "eq." + endpoint,
+            },
             headers=supabase_headers(),
             timeout=15,
         )
         if response.status_code != 200:
-            return jsonify({"error": "No se pudieron consultar las suscripciones."}), 502
+            return jsonify({"error": "No se pudo consultar la suscripción de este dispositivo."}), 502
         subscriptions = response.json()
-        sent = 0
-        expired = []
-        failures = []
-        for row in subscriptions:
-            subscription = row.get("subscription")
-            if not isinstance(subscription, dict):
-                continue
-            try:
-                send_web_push(subscription, {
-                    "title": "GLOBAL SIGNAL SCANNER",
-                    "body": "¡Perfecto! Las notificaciones push están funcionando en este dispositivo.",
-                    "tag": "gss-push-test",
-                    "url": "https://global-signal-push-test-panel.onrender.com/panel_escaner_vantage.html",
-                })
-                sent += 1
-            except Exception as exc:
-                response_obj = getattr(exc, "response", None)
-                status = getattr(response_obj, "status_code", None)
-                detail = getattr(response_obj, "text", "") if response_obj is not None else ""
-                failures.append({"status": status, "detail": str(detail)[:300] or str(exc)[:300]})
-                # A VAPID key rotation makes old subscriptions permanently unusable too.
-                if status in (404, 410) or (status == 400 and "VapidPkHashMismatch" in str(detail)):
-                    expired.append(subscription.get("endpoint", ""))
-        for endpoint in expired:
-            if endpoint:
-                requests.delete(
-                    SUPABASE_URL + "/rest/v1/push_subscriptions?endpoint=eq." + requests.utils.quote(endpoint, safe=""),
-                    headers=supabase_headers(),
-                    timeout=10,
-                )
-        if sent == 0:
-            return jsonify({
-                "error": "La suscripción está guardada, pero el proveedor rechazó el envío push.",
-                "subscriptions_found": len(subscriptions),
-                "failures": failures,
-            }), 502
-        return jsonify({"ok": True, "sent": sent, "subscriptions_found": len(subscriptions), "failures": failures})
+        if not subscriptions:
+            return jsonify({"error": "Este dispositivo no tiene una suscripción guardada en TEST. Activa las notificaciones y vuelve a probar."}), 404
+        subscription = subscriptions[0].get("subscription")
+        if not isinstance(subscription, dict) or subscription.get("endpoint") != endpoint:
+            return jsonify({"error": "La suscripción guardada no coincide con este dispositivo."}), 409
+        try:
+            send_web_push(subscription, {
+                "title": "GLOBAL SIGNAL SCANNER",
+                "body": "¡Perfecto! Las notificaciones push están funcionando en este dispositivo.",
+                "tag": "gss-push-test",
+                "url": "https://global-signal-push-test-panel.onrender.com/panel_escaner_vantage.html",
+            })
+        except Exception as exc:
+            if _push_subscription_is_stale(exc):
+                _remove_push_subscription(endpoint)
+            response_obj = getattr(exc, "response", None)
+            status = getattr(response_obj, "status_code", None)
+            detail = getattr(response_obj, "text", "") if response_obj is not None else ""
+            app.logger.warning("Falló la prueba push individual TEST HTTP %s: %s", status, str(detail)[:240])
+            return jsonify({"error": "El proveedor rechazó la notificación de este dispositivo.", "provider_status": status}), 502
+        return jsonify({"ok": True, "sent": 1, "subscriptions_found": 1, "failures": []})
     except RuntimeError as exc:
         return jsonify({"error": str(exc)}), 503
     except requests.RequestException:
         return jsonify({"error": "No se pudo conectar con el almacenamiento."}), 502
-
 
 def resolve_pending_signal_outcomes(symbol, interval, recent_candles):
     """Follow every validated signal, even when the user did not take the trade.

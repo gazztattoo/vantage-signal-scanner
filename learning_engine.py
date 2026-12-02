@@ -409,3 +409,178 @@ def find_similar_cases(
             "created_at": case.get("created_at"),
         })
     return sorted(scored, key=lambda x: (x["similarity"], x.get("created_at") or ""), reverse=True)[:max(1, min(limit, 10))]
+
+
+def evaluate_shadow_rule_experiments(
+    cases: list[dict],
+    strategy_version: str,
+    *,
+    minimum_total: int = 30,
+    minimum_train_bucket: int = 10,
+    minimum_holdout_bucket: int = 10,
+    minimum_improvement_r: float = 0.15,
+) -> dict:
+    """Compare diagnostic exclusion variants on a chronological holdout only.
+
+    This is an offline research experiment over persisted BiQuote counterfactual
+    outcomes. It never changes the active strategy. NO_ENTRY, EXPIRED and
+    AMBIGUOUS paths are excluded from TP/SL performance metrics.
+    """
+    from math import isfinite
+
+    closed = []
+    excluded = {"no_entry": 0, "expired": 0, "ambiguous": 0, "unresolved": 0}
+    for case in (cases or []):
+        if (
+            case.get("strategy_version") != strategy_version
+            or case.get("decision_type") != "VALIDATED"
+        ):
+            continue
+        outcome = case.get("counterfactual")
+        if not isinstance(outcome, dict):
+            excluded["unresolved"] += 1
+            continue
+        status = str(outcome.get("status") or "").upper()
+        if status == "NO_ENTRY":
+            excluded["no_entry"] += 1
+            continue
+        if status == "EXPIRED":
+            excluded["expired"] += 1
+            continue
+        if status == "AMBIGUOUS":
+            excluded["ambiguous"] += 1
+            continue
+        if status not in ("TP", "SL"):
+            excluded["unresolved"] += 1
+            continue
+        try:
+            result_r = float(outcome.get("result_r"))
+        except (TypeError, ValueError):
+            excluded["unresolved"] += 1
+            continue
+        if not isfinite(result_r):
+            excluded["unresolved"] += 1
+            continue
+        closed.append({
+            **case,
+            "_status": status,
+            "_result_r": result_r,
+        })
+
+    closed.sort(key=lambda row: str(row.get("created_at") or ""))
+    total = len(closed)
+    if total < minimum_total:
+        return {
+            "status": "NEEDS_MORE_DATA",
+            "sample_count": total,
+            "train_count": 0,
+            "holdout_count": 0,
+            "excluded": excluded,
+            "experiments": [],
+            "split_policy": "Chronological 70/30; earlier observations train, later observations hold out.",
+            "automatic_strategy_changes": False,
+            "candidate_is_not_applied": True,
+        }
+
+    split = int(total * 0.70)
+    train = closed[:split]
+    holdout = closed[split:]
+    if len(holdout) < minimum_holdout_bucket:
+        return {
+            "status": "NEEDS_MORE_DATA",
+            "sample_count": total,
+            "train_count": len(train),
+            "holdout_count": len(holdout),
+            "excluded": excluded,
+            "experiments": [],
+            "split_policy": "Chronological 70/30; earlier observations train, later observations hold out.",
+            "automatic_strategy_changes": False,
+            "candidate_is_not_applied": True,
+        }
+
+    dimensions = (
+        ("primary_bias", lambda row: _nested(row, "context", "primary_bias")),
+        ("regime", lambda row: _nested(row, "context", "regime")),
+        ("recent_impulse_direction", lambda row: _nested(row, "context", "recent_impulse_direction")),
+        ("structure_type", lambda row: _nested(row, "context", "structure", "type")),
+        ("side", lambda row: row.get("side")),
+        ("score_band", lambda row: (
+            "6-7" if (_nested(row, "context", "score", default=0) or 0) >= 6
+            else "4-5" if (_nested(row, "context", "score", default=0) or 0) >= 4
+            else "0-3"
+        )),
+    )
+
+    def value_for(row, dimension, getter):
+        return row.get("side") if dimension == "side" else getter(row)
+
+    def metrics(rows):
+        if not rows:
+            return {"sample_count": 0, "wins": 0, "losses": 0, "win_rate": None, "average_r": None}
+        wins = sum(row["_status"] == "TP" for row in rows)
+        rs = [row["_result_r"] for row in rows]
+        return {
+            "sample_count": len(rows),
+            "wins": wins,
+            "losses": len(rows) - wins,
+            "win_rate": round(wins / len(rows), 4),
+            "average_r": round(sum(rs) / len(rs), 4),
+        }
+
+    baseline = metrics(holdout)
+    experiments = []
+    for dimension, getter in dimensions:
+        buckets = {}
+        for row in train:
+            value = value_for(row, dimension, getter)
+            if value is not None and str(value) not in ("", "None", "INSUFFICIENT"):
+                buckets.setdefault(str(value), []).append(row)
+        for value, rows in buckets.items():
+            n = len(rows)
+            losses = sum(row["_status"] == "SL" for row in rows)
+            stop_rate = losses / n if n else 0
+            if n < minimum_train_bucket or losses < 6 or stop_rate < 0.60:
+                continue
+            candidate_holdout = [
+                row for row in holdout
+                if str(value_for(row, dimension, getter)) != value
+            ]
+            if len(candidate_holdout) < minimum_holdout_bucket:
+                continue
+            candidate = metrics(candidate_holdout)
+            delta_r = round(candidate["average_r"] - baseline["average_r"], 4)
+            delta_win_rate = round(candidate["win_rate"] - baseline["win_rate"], 4)
+            promising = delta_r >= minimum_improvement_r and delta_win_rate >= 0.05
+            experiments.append({
+                "rule": "EXCLUDE_CONTEXT",
+                "dimension": dimension,
+                "value": value,
+                "training_sample": n,
+                "training_stop_rate": round(stop_rate, 4),
+                "baseline_holdout": baseline,
+                "candidate_holdout": candidate,
+                "delta_average_r": delta_r,
+                "delta_win_rate": delta_win_rate,
+                "status": "PROMISING_FOR_LAB" if promising else "NO_HOLDOUT_IMPROVEMENT",
+                "not_applied": True,
+            })
+
+    experiments.sort(
+        key=lambda item: (item["status"] == "PROMISING_FOR_LAB", item["delta_average_r"], item["training_sample"]),
+        reverse=True,
+    )
+    promising = [item for item in experiments if item["status"] == "PROMISING_FOR_LAB"]
+    return {
+        "status": "READY_FOR_LAB" if promising else "NO_PROMISING_VARIANT",
+        "sample_count": total,
+        "train_count": len(train),
+        "holdout_count": len(holdout),
+        "baseline_holdout": baseline,
+        "excluded": excluded,
+        "experiments": experiments[:10],
+        "split_policy": "Chronological 70/30; earlier observations train, later observations hold out.",
+        "minimum_improvement_r": minimum_improvement_r,
+        "automatic_strategy_changes": False,
+        "candidate_is_not_applied": True,
+        "interpretation": "Historical holdout research only; not a future guarantee or a live trading rule.",
+    }

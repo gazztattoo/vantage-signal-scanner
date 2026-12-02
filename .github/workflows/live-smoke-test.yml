@@ -194,6 +194,11 @@ jobs:
                           "Same-version similar-case memory is not connected")
                   require(memory.get("legacy_cases_separated") is not None,
                           "Legacy memory is not kept separate")
+                  review = memory.get("learning_review") or {}
+                  require(review.get("available") is True
+                          and review.get("automatic_strategy_changes") is False
+                          and review.get("candidate_is_not_applied") is True,
+                          "Evidence-gated learning review is unavailable or crossed a safety boundary")
                   market = joined["market_intelligence"]
                   require(set((market.get("timeframes") or {}).keys()) == {"H4", "H1", "M30", "M15", "M5"},
                           "Market intelligence did not report all five timeframes")
@@ -213,11 +218,13 @@ jobs:
     
           panel_url = panel + "/panel_escaner_vantage.html"
           html = get_text_until(panel_url, '<select id="interval" aria-label="Seleccionar temporalidad">')
-          worker = get_text_until(panel + "/service-worker.js", "global-signal-scanner-shell-v39")
+          worker = get_text_until(panel + "/service-worker.js", "global-signal-scanner-shell-v40")
           require("XAU/USD" in html and "goldNewsEvents" in html, "Panel is missing the gold/news UI")
           require('id="gedeonCapabilities"' in html and "CINCO CAPACIDADES CONECTADAS" in html,
                   "Panel is missing the five-capability intelligence section")
-          require("global-signal-scanner-shell-v39" in worker, "PWA cache v39 is not deployed")
+          require("REVISIÓN DE MEJORAS" in html and "HOLDOUT CRONOLÓGICO" in html,
+                  "Panel is missing evidence-gated learning review UI")
+          require("global-signal-scanner-shell-v40" in worker, "PWA cache v40 is not deployed")
           require("M15 · señal final" in html, "Panel does not identify M15 as the final signal timeframe")
           require('<select id="interval" aria-label="Seleccionar temporalidad">' in html and '<option value="5min">M5 · consulta</option>' in html and '<option value="30min">M30 · manual</option>' in html, "Timeframe selector options are missing")
           require('id="interval" disabled' not in html, "Timeframe selector must remain enabled")
@@ -241,7 +248,7 @@ jobs:
               "signals_activated": bridge.get("signals_activated"),
               "orders_sent": bridge.get("orders_sent"),
           }))
-          print("PANEL: HTTP 200; M5/M15 selector restored, M30 manual; automatic signal-level trade tracking active; PWA cache v39 present")
+          print("PANEL: HTTP 200; M5/M15 selector restored, M30 manual; automatic signal-level trade tracking active; PWA cache v40 present")
 
           try:
               push = get_json(api + "/api/push/public-key", attempts=2, delay=2)

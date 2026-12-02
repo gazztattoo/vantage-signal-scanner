@@ -175,8 +175,8 @@ def evaluate_m15_confirmation(
     candle_open = _stamp(prealert.get("candle_time"))
     candle_close = candle_open + timedelta(minutes=15) if candle_open else None
     age = _age_minutes(candle_close, now) if candle_close else None
-    if age is None or age < -2 or age > 20:
-        return reject("La prealerta M15 caducó.")
+    if age is None or age < -2 or age > 10:
+        return reject("La prealerta M15 caducó: superó 10 minutos desde el cierre.")
     side = prealert.get("side")
     expected_signal = "COMPRA" if side == "BUY" else "VENTA"
     expected_bias = "BULL" if side == "BUY" else "BEAR"

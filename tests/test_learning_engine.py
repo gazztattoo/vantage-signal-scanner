@@ -192,3 +192,90 @@ def test_similar_case_memory_isolated_by_strategy_version_and_uses_context():
     assert found[0]["case_key"] == "same-version"
     assert found[0]["similarity"] == 1.0
     assert found[0]["counterfactual_status"] == "SL"
+
+
+def _shadow_cases():
+    from datetime import datetime, timedelta, timezone
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    rows = []
+    # Earlier 70%: RANGE is a repeated weak context; TREND is mixed.
+    for index in range(20):
+        rows.append(("RANGE", "SL", -1.0))
+    for index in range(36):
+        rows.append(("TREND", "TP" if index < 18 else "SL", 2.0 if index < 18 else -1.0))
+    # Later 30% holdout: removing RANGE improves the held-out results.
+    for index in range(12):
+        rows.append(("RANGE", "SL", -1.0))
+    for index in range(12):
+        rows.append(("TREND", "TP", 2.0))
+    cases = []
+    for index, (regime, status, result_r) in enumerate(rows):
+        cases.append({
+            "case_key": f"case-{index}",
+            "strategy_version": "gss-test-v1",
+            "decision_type": "VALIDATED",
+            "side": "SELL",
+            "created_at": (start + timedelta(minutes=index)).isoformat(),
+            "context": {"regime": regime},
+            "counterfactual": {"status": status, "result_r": result_r, "entry_triggered": True},
+        })
+    return cases
+
+
+def test_shadow_rule_experiment_uses_chronological_holdout_and_never_applies_rule():
+    from learning_engine import evaluate_shadow_rule_experiments
+
+    report = evaluate_shadow_rule_experiments(_shadow_cases(), "gss-test-v1")
+    assert report["status"] == "READY_FOR_LAB"
+    assert report["train_count"] == 56
+    assert report["holdout_count"] == 24
+    assert report["automatic_strategy_changes"] is False
+    assert report["candidate_is_not_applied"] is True
+    best = report["experiments"][0]
+    assert best["dimension"] == "regime"
+    assert best["value"] == "RANGE"
+    assert best["status"] == "PROMISING_FOR_LAB"
+    assert best["candidate_holdout"]["sample_count"] == 12
+    assert best["delta_average_r"] >= 0.15
+
+
+def test_shadow_rule_experiment_excludes_no_entry_from_loss_metrics():
+    from learning_engine import evaluate_shadow_rule_experiments
+
+    cases = _shadow_cases()[:10]
+    cases += [{
+        "strategy_version": "gss-test-v1",
+        "decision_type": "VALIDATED",
+        "created_at": "2026-01-02T00:00:00+00:00",
+        "side": "BUY",
+        "context": {"regime": "RANGE"},
+        "counterfactual": {"status": "NO_ENTRY", "entry_triggered": False, "result_r": None},
+    }]
+    report = evaluate_shadow_rule_experiments(cases, "gss-test-v1")
+    assert report["sample_count"] == 10
+    assert report["excluded"]["no_entry"] == 1
+    assert report["baseline_holdout"] is None if report["status"] == "NEEDS_MORE_DATA" else True
+    assert report["automatic_strategy_changes"] is False
+
+
+def test_shadow_rule_experiment_does_not_promote_a_single_loss():
+    from learning_engine import evaluate_shadow_rule_experiments
+
+    from datetime import datetime, timedelta, timezone
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    cases = []
+    for index in range(40):
+        status = "SL" if index == 0 else "TP"
+        cases.append({
+            "strategy_version": "gss-test-v1",
+            "decision_type": "VALIDATED",
+            "created_at": (start + timedelta(minutes=index)).isoformat(),
+            "side": "SELL",
+            "context": {"regime": "RANGE" if index == 0 else "TREND"},
+            "counterfactual": {"status": status, "result_r": -1 if status == "SL" else 2},
+        })
+    report = evaluate_shadow_rule_experiments(cases, "gss-test-v1")
+    assert report["status"] == "NO_PROMISING_VARIANT"
+    assert all(item["status"] != "PROMISING_FOR_LAB" for item in report["experiments"])
+    assert report["automatic_strategy_changes"] is False

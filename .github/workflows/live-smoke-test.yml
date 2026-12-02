@@ -222,7 +222,7 @@ jobs:
           require("XAU/USD" in html and "goldNewsEvents" in html, "Panel is missing the gold/news UI")
           require('id="gedeonCapabilities"' in html and "CINCO CAPACIDADES CONECTADAS" in html,
                   "Panel is missing the five-capability intelligence section")
-          require("REVISIÓN DE MEJORAS" in html and "HOLDOUT CRONOLÓGICO" in html,
+          require("REVISIÓN DE MEJORAS" in html and 'id="learningReviewStatus"' in html,
                   "Panel is missing evidence-gated learning review UI")
           require("global-signal-scanner-shell-v41" in worker, "PWA cache v41 is not deployed")
           require("M15 · señal final" in html, "Panel does not identify M15 as the final signal timeframe")

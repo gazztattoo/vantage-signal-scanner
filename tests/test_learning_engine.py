@@ -70,6 +70,34 @@ def test_counterfactual_signal_is_no_entry_if_original_stop_entry_never_triggers
     assert result["result_r"] is None
 
 
+def test_pre_entry_excursion_is_recorded_without_calling_it_a_trade_loss():
+    candles = _bars([
+        (99, 97, 98),
+        (98, 96, 97),
+        (99, 95, 96),
+    ])
+    result = measure_pre_entry_excursion(
+        "COMPRA", 100, 95, candles, candles[0]["time"]
+    )
+    assert result["status"] == "WATCHING_NO_ENTRY"
+    assert result["entry_triggered"] is False
+    assert result["pre_entry_max_adverse_distance"] == 5
+    assert result["pre_entry_max_adverse_r"] == 1
+    assert result["is_trade_pnl"] is False
+    assert result["is_stop_out"] is False
+
+
+def test_pre_entry_excursion_stops_when_original_entry_is_touched():
+    candles = _bars([
+        (99, 97, 98),
+        (101, 98, 100),
+    ])
+    result = measure_pre_entry_excursion(
+        "COMPRA", 100, 95, candles, candles[0]["time"]
+    )
+    assert result is None
+
+
 def test_counterfactual_requires_entry_before_target_or_stop():
     candles = _bars([
         (101, 99, 100),  # entry touched, neither TP nor SL

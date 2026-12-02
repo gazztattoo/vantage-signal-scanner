@@ -184,17 +184,17 @@ class M15LifecycleTests(unittest.TestCase):
         )
         self.assertFalse(result["valid"])
 
-    def test_prealert_has_full_twenty_minutes_after_m15_close(self):
-        plan = {**self.context, "candle_time": (NOW - timedelta(minutes=35)).isoformat()}
+    def test_prealert_expires_after_ten_minutes_from_m15_close(self):
+        plan = {**self.context, "candle_time": (NOW - timedelta(minutes=25)).isoformat()}
         fingerprint = encode_m15_prealert_context(plan)
         restored_at_limit = restore_m15_prealert_context(
-            fingerprint, "PREPARAR_VENTA", now=NOW, max_age_minutes=20
+            fingerprint, "PREPARAR_VENTA", now=NOW, max_age_minutes=10
         )
         self.assertIsNotNone(restored_at_limit)
-        plan_after_limit = {**plan, "candle_time": (NOW - timedelta(minutes=36)).isoformat()}
+        plan_after_limit = {**plan, "candle_time": (NOW - timedelta(minutes=26)).isoformat()}
         expired = encode_m15_prealert_context(plan_after_limit)
         self.assertIsNone(restore_m15_prealert_context(
-            expired, "PREPARAR_VENTA", now=NOW, max_age_minutes=20
+            expired, "PREPARAR_VENTA", now=NOW, max_age_minutes=10
         ))
 
     def test_validation_rejects_m15_context_older_than_ten_minutes(self):
@@ -215,6 +215,10 @@ class M15LifecycleTests(unittest.TestCase):
         ahead_quote = {**QUOTE, "bid": 3614.0, "ask": 3614.2}
         result = evaluate_m15_confirmation(at_limit, M5, M30, ahead_quote, now=NOW)
         self.assertTrue(result["valid"])
+
+    def test_prealert_context_expires_after_ten_minutes_from_close(self):
+        plan = {**BASE, "candle_time": (NOW - timedelta(minutes=26)).isoformat()}
+        self.assertIsNone(build_m15_prealert_context(plan))
 
     def test_expired_prealert_is_rejected(self):
         stale = {

@@ -3673,11 +3673,16 @@ def push_scan():
     })
 
 # ---------------------------------------------------------------------------
+LEARNING_FOLLOWUP_COOLDOWN_SECONDS = 300
+_LAST_LEARNING_FOLLOWUP_MONOTONIC = 0.0
+
+
 # Gedeon Learning Intelligence (TEST only): persistent market memory.
 # It records observations but never changes the signal strategy or places orders.
 # ---------------------------------------------------------------------------
 @app.after_request
 def record_gss_learning_observation(response):
+    global _LAST_LEARNING_FOLLOWUP_MONOTONIC
     if request.path != "/api/analysis" or response.status_code != 200:
         return response
     if DATA_MODE != "biquote" or not BIQUOTE_RESEARCH_ENABLED:
@@ -3748,6 +3753,25 @@ def record_gss_learning_observation(response):
             },
             timeout=4,
         )
+        # While the TEST panel refreshes M15, follow validated opportunities
+        # even when Carlos did not execute them. Counterfactual research only:
+        # it never sends alerts, changes signals, or records user P/L.
+        if timeframe == "15min" and payload.get("recent_candles"):
+            now_monotonic = time.monotonic()
+            if now_monotonic - _LAST_LEARNING_FOLLOWUP_MONOTONIC >= LEARNING_FOLLOWUP_COOLDOWN_SECONDS:
+                _LAST_LEARNING_FOLLOWUP_MONOTONIC = now_monotonic
+                try:
+                    followup = resolve_pending_signal_outcomes(
+                        symbol, "15min", payload.get("recent_candles") or []
+                    )
+                    app.logger.info(
+                        "TEST learning follow-up: resolved=%s expired=%s no_entry=%s ambiguous=%s errors=%s",
+                        followup.get("resolved", 0), followup.get("expired", 0),
+                        followup.get("no_entry", 0), followup.get("ambiguous", 0),
+                        followup.get("errors", 0),
+                    )
+                except Exception:
+                    app.logger.exception("No se pudo actualizar el seguimiento de señales TEST.")
     except Exception:
         app.logger.exception("No se pudo guardar una observación de aprendizaje TEST.")
     return response

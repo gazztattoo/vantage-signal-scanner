@@ -254,8 +254,8 @@ def test_shadow_rule_experiment_excludes_no_entry_from_loss_metrics():
     }]
     report = evaluate_shadow_rule_experiments(cases, "gss-test-v1")
     assert report["sample_count"] == 10
+    assert report["status"] == "NEEDS_MORE_DATA"
     assert report["excluded"]["no_entry"] == 1
-    assert report["baseline_holdout"] is None if report["status"] == "NEEDS_MORE_DATA" else True
     assert report["automatic_strategy_changes"] is False
 
 

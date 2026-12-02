@@ -60,6 +60,25 @@ def _bars(rows):
     ]
 
 
+def test_learning_summary_reports_pre_entry_observations_separately():
+    cases = [{
+        "strategy_version": "current-v1",
+        "decision_type": "VALIDATED",
+        "counterfactual": {
+            "status": "WATCHING_NO_ENTRY",
+            "entry_triggered": False,
+            "pre_entry_max_adverse_r": 0.62,
+            "is_trade_pnl": False,
+        },
+        "context": {"regime": "TREND"},
+    }]
+    report = build_learning_summary(cases, strategy_version="current-v1")
+    assert report["counterfactual"]["evaluated"] == 0
+    assert report["counterfactual"]["pre_entry_observations"] == 1
+    assert report["counterfactual"]["pre_entry_adverse_at_least_half_r"] == 1
+    assert report["counterfactual"]["pre_entry_is_not_trade_pnl"] is True
+
+
 def test_counterfactual_signal_is_no_entry_if_original_stop_entry_never_triggers():
     candles = _bars([(99, 97, 98)] * 24)
     result = evaluate_counterfactual_path(

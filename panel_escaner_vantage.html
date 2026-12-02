@@ -861,6 +861,7 @@ select,button{border-radius:9px}
   <details id="learningDetails">
     <summary style="cursor:pointer;font-weight:800;letter-spacing:.04em">GEDEÓN LEARNING INTELLIGENCE <span style="font-size:11px;color:var(--muted)">· MEMORIA Y APRENDIZAJE TEST</span></summary>
     <div id="learningStatus" style="margin:12px 0;color:var(--muted);font-size:13px">Conectando con la memoria de Gedeón…</div>
+    <div id="learningReviewStatus" style="margin:8px 0;padding:9px 10px;border:1px solid var(--line,#30343b);border-radius:8px;font-size:11px;color:var(--muted)">REVISIÓN DE MEJORAS · ESPERANDO DATOS SUFICIENTES</div>
     <div id="learningMetrics" class="stat-grid" style="margin-top:10px">
       <div class="stat"><span>CASOS ESTUDIADOS</span><strong>—</strong></div>
       <div class="stat"><span>RESULTADOS VERIFICADOS</span><strong>—</strong></div>
@@ -2102,6 +2103,8 @@ if ("serviceWorker" in navigator) {
       const legacyLine='<div style="font-size:11px;color:var(--muted);margin-bottom:10px">MEMORIA HISTÓRICA SEPARADA · '+esc(number(data.legacy_cases_studied,0))+' registros antiguos · '+esc(number(data.legacy_verified_outcomes,0))+' resultados confirmados ('+esc(number(data.legacy_verified_losses,0))+' pérdidas). No se mezclan con la estrategia actual.</div>';
       const review=data.learning_review||{};
       const reviewStatus=review.status||"NEEDS_MORE_DATA";
+      const reviewStatusEl=document.getElementById("learningReviewStatus");
+      if(reviewStatusEl)reviewStatusEl.textContent="REVISIÓN DE MEJORAS · "+reviewStatus+" · "+(review.recommendation||"Esperando evidencia suficiente.");
       const reviewHtml='<div style="padding:10px;margin:10px 0;border:1px solid var(--line,#30343b);border-radius:9px"><strong>REVISIÓN DE MEJORAS · '+esc(reviewStatus)+'</strong><div style="font-size:11px;color:var(--muted);margin-top:5px">'+esc(review.recommendation||"Esperando evidencia suficiente.")+'</div></div>';
       const shadow=review.metrics?.shadow_experiment||{};
       const shadowExperiments=shadow.experiments||[];

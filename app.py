@@ -16,6 +16,16 @@ from experimental_gate import evaluate_shadow_gate
 from biquote_diagnostics import diagnose_biquote
 from biquote_signalr_probe import probe_biquote_signalr
 from dukascopy_diagnostics import diagnose_dukascopy
+from gedeon_capabilities import (
+    Candle as GedeonCandle,
+    EconomicEvent as GedeonEconomicEvent,
+    SignalRecord as GedeonSignalRecord,
+    market_intelligence as gedeon_market_intelligence,
+    economic_intelligence as gedeon_economic_intelligence,
+    statistical_memory as gedeon_statistical_memory,
+    decision_intelligence as gedeon_decision_intelligence,
+    explain_decision as gedeon_explain_decision,
+)
 from signal_lifecycle import (
     build_m15_prealert_context,
     encode_m15_prealert_context,
@@ -666,6 +676,279 @@ def cached_biquote_research_ohlc(symbol, interval):
     })
     BIQUOTE_RESEARCH_CACHE[key] = {"stored_at": now_mono, "payload": result}
     return result
+
+
+
+# Gedeon 2.0 capability integration — TEST only, observational and fail-open.
+# The capability layer can explain and measure the scanner; it cannot change
+# signal levels, veto valid entries, send pushes, or execute broker orders.
+GSS_CAPABILITY_MEMORY_CACHE = {"stored_at": 0.0, "payload": None}
+GSS_CAPABILITY_MEMORY_TTL_SECONDS = 90
+
+
+def _gss_parse_aware_time(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            return None
+        return parsed.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def _gss_capability_statistical_memory():
+    now_mono = time.monotonic()
+    cached = GSS_CAPABILITY_MEMORY_CACHE.get("payload")
+    if cached and now_mono - GSS_CAPABILITY_MEMORY_CACHE["stored_at"] < GSS_CAPABILITY_MEMORY_TTL_SECONDS:
+        return dict(cached)
+    response = requests.get(
+        SUPABASE_URL + "/rest/v1/gss_test_learning_cases",
+        params={
+            "select": "case_key,timeframe,side,decision_type,context,outcome_status,outcome_source,counterfactual,created_at",
+            "symbol": "eq.XAU/USD",
+            "order": "created_at.desc",
+            "limit": "500",
+        },
+        headers=supabase_headers(),
+        timeout=8,
+    )
+    if response.status_code != 200:
+        raise RuntimeError("No se pudo consultar la memoria estadística TEST.")
+    cases = response.json()
+    timeframe_map = {"5min": "M5", "15min": "M15", "30min": "M30"}
+    records = []
+    cf_counts = {"evaluated": 0, "tp": 0, "sl": 0, "no_entry": 0, "expired": 0, "ambiguous": 0}
+    for row in cases:
+        cf = row.get("counterfactual") if isinstance(row.get("counterfactual"), dict) else {}
+        cf_status = str(cf.get("status") or "").upper()
+        if cf_status in ("TP", "SL", "NO_ENTRY", "EXPIRED", "AMBIGUOUS"):
+            cf_counts["evaluated"] += 1
+            if cf_status == "TP":
+                cf_counts["tp"] += 1
+            elif cf_status == "SL":
+                cf_counts["sl"] += 1
+            elif cf_status == "NO_ENTRY":
+                cf_counts["no_entry"] += 1
+            elif cf_status == "EXPIRED":
+                cf_counts["expired"] += 1
+            elif cf_status == "AMBIGUOUS":
+                cf_counts["ambiguous"] += 1
+
+        if row.get("decision_type") != "VALIDATED":
+            continue
+        timeframe = timeframe_map.get(row.get("timeframe"))
+        side = str(row.get("side") or "").upper()
+        context = row.get("context") if isinstance(row.get("context"), dict) else {}
+        observed_at = _gss_parse_aware_time(row.get("created_at") or context.get("candle_time"))
+        entry = context.get("planned_entry") or context.get("entry")
+        stop_loss = context.get("planned_stop_loss") or context.get("stop_loss")
+        take_profit = context.get("planned_take_profit") or context.get("take_profit")
+        if (
+            timeframe is None or side not in ("BUY", "SELL") or observed_at is None
+            or any(value is None for value in (entry, stop_loss, take_profit))
+        ):
+            continue
+        try:
+            entry, stop_loss, take_profit = float(entry), float(stop_loss), float(take_profit)
+            if min(entry, stop_loss, take_profit) <= 0:
+                continue
+        except (TypeError, ValueError):
+            continue
+
+        # Only user/broker-confirmed labels count as real executed outcomes.
+        # Candle replay estimates are kept in the separate counterfactual bucket.
+        source = str(row.get("outcome_source") or "").upper()
+        status = str(row.get("outcome_status") or "").upper()
+        outcome = "OPEN"
+        if source.startswith(("USER_CONFIRMED", "BROKER_CONFIRMED")):
+            if status == "WIN":
+                outcome = "TP"
+            elif status == "LOSS":
+                outcome = "SL"
+        regime = str(context.get("regime") or "UNKNOWN")
+        executed = (
+            cf.get("manual_trade_tracking") == "REGISTERED"
+            or source.startswith(("USER_CONFIRMED", "BROKER_CONFIRMED"))
+        )
+        try:
+            records.append(GedeonSignalRecord(
+                signal_id=str(row.get("case_key") or row.get("created_at")),
+                timeframe=timeframe,
+                side=side,
+                observed_at=observed_at,
+                entry=entry,
+                stop_loss=stop_loss,
+                take_profit=take_profit,
+                regime=regime,
+                outcome=outcome,
+                user_executed=bool(executed),
+            ))
+        except (TypeError, ValueError):
+            continue
+
+    summary = gedeon_statistical_memory(records, minimum_sample=30)
+    summary.update({
+        "available": True,
+        "source": "gss_test_learning_cases",
+        "cases_available": len(cases),
+        "validated_cases_with_levels": len(records),
+        "counterfactual_followup": {
+            **cf_counts,
+            "no_entry_is_not_a_loss": True,
+            "counts_are_not_user_pnl": True,
+        },
+        "real_outcomes_policy": "Solo resultados USER_CONFIRMED o BROKER_CONFIRMED cuentan como operaciones ejecutadas.",
+        "counterfactual_policy": "El replay por velas se informa aparte; no se mezcla con P/L real.",
+    })
+    GSS_CAPABILITY_MEMORY_CACHE.update({"stored_at": now_mono, "payload": summary})
+    return dict(summary)
+
+
+def build_gedeon_capabilities(payload):
+    """Join all five intelligence capabilities to one real XAU/USD M15 response."""
+    if payload.get("symbol") != "XAU/USD" or payload.get("interval") != "15min":
+        return {"available": False, "reason": "La inteligencia coordinada se publica sobre la señal final M15."}
+
+    frame_intervals = {"M5": "5m", "M15": "15m", "M30": "30m", "H1": "1h", "H4": "4h"}
+    candles_by_timeframe = {}
+    frame_status = {}
+    for timeframe, provider_interval in frame_intervals.items():
+        try:
+            result = cached_biquote_research_ohlc("XAU/USD", provider_interval)
+            bars = result.get("bars") or []
+            converted = []
+            for bar in bars:
+                stamp = _gss_parse_aware_time(bar.get("time"))
+                if stamp is None:
+                    continue
+                converted.append(GedeonCandle(
+                    time=stamp,
+                    open=float(bar["open"]),
+                    high=float(bar["high"]),
+                    low=float(bar["low"]),
+                    close=float(bar["close"]),
+                ))
+            if converted:
+                candles_by_timeframe[timeframe] = converted
+            frame_status[timeframe] = {
+                "available": bool(converted),
+                "bars": len(converted),
+                "last_closed_time": converted[-1].time.isoformat() if converted else None,
+                "provider": "BiQuote",
+                "reference_only": True,
+            }
+        except (requests.RequestException, RuntimeError, KeyError, TypeError, ValueError) as exc:
+            frame_status[timeframe] = {
+                "available": False, "bars": 0, "provider": "BiQuote",
+                "reason": str(exc)[:180],
+            }
+
+    market = gedeon_market_intelligence(candles_by_timeframe)
+    market["feed_status"] = frame_status
+    market["provider"] = "BiQuote"
+    market["reference_only"] = True
+    market["execution_price"] = False
+
+    news = payload.get("news_context") if isinstance(payload.get("news_context"), dict) else {}
+    news_events = []
+    if news.get("available") is True:
+        for event in news.get("events") or []:
+            if not isinstance(event, dict):
+                continue
+            stamp = _gss_parse_aware_time(event.get("time"))
+            title = str(event.get("title") or "").strip()
+            currency = str(event.get("currency") or "").upper()
+            impact = str(event.get("impact") or "").upper()
+            if stamp and title and currency in ("USD", "ALL") and impact == "HIGH":
+                # Verified means the live calendar provider returned a complete,
+                # parseable event record; it is context, never a strategy filter.
+                news_events.append(GedeonEconomicEvent(
+                    title=title, currency=currency, impact=impact,
+                    at=stamp, verified=True,
+                ))
+    economic = gedeon_economic_intelligence(news_events, datetime.now(timezone.utc))
+    economic.update({
+        "provider_available": news.get("available") is True,
+        "provider": news.get("provider"),
+        "verification_basis": "Live calendar record with valid time/title/currency/high-impact fields; not independently cross-checked.",
+    })
+
+    try:
+        memory = _gss_capability_statistical_memory()
+    except (requests.RequestException, RuntimeError, ValueError, TypeError) as exc:
+        app.logger.warning("Gedeon statistical memory unavailable: %s", str(exc)[:180])
+        memory = {"available": False, "error": str(exc)[:180], "automatic_strategy_changes": False}
+
+    lifecycle = str(payload.get("m15_prealert_lifecycle") or "").upper()
+    side = str(payload.get("pre_signal_side") or "").upper()
+    if lifecycle.startswith("ENTRADA_VALIDADA_"):
+        decision_state = "VALIDATED"
+        entry_still_valid = True
+        m5_confirmed = True
+    elif lifecycle in ("PREALERTA_EXPIRADA", "PREALERTA_CANCELADA", "PREALERTA_NO_VIGENTE", "ESTADO_NO_VERIFICADO"):
+        decision_state = "CANCELLED"
+        entry_still_valid = False
+        m5_confirmed = False
+    elif payload.get("pre_signal") is True and side in ("BUY", "SELL"):
+        decision_state = "PREALERT"
+        entry_still_valid = False
+        m5_confirmed = False
+        try:
+            quote = fetch_biquote_research_tick("XAU/USD")
+            if quote.get("accepted") is True and quote.get("quote_age_seconds", 999) <= 60:
+                entry = float(payload.get("planned_entry"))
+                current = float(quote["ask"] if side == "BUY" else quote["bid"])
+                entry_still_valid = current < entry if side == "BUY" else current > entry
+        except (requests.RequestException, RuntimeError, KeyError, TypeError, ValueError):
+            entry_still_valid = False
+    else:
+        decision_state = "WAIT"
+        entry_still_valid = False
+        m5_confirmed = False
+
+    try:
+        quote = fetch_biquote_research_tick("XAU/USD")
+        quote_fresh = quote.get("accepted") is True and 0 <= float(quote.get("quote_age_seconds", 999)) <= 60
+    except (requests.RequestException, RuntimeError, TypeError, ValueError):
+        quote_fresh = False
+
+    rr = payload.get("planned_risk_reward")
+    if rr is None:
+        rr = payload.get("risk_reward")
+    try:
+        rr = float(rr) if rr is not None else None
+    except (TypeError, ValueError):
+        rr = None
+    decision = gedeon_decision_intelligence(
+        decision_state, entry_still_valid, m5_confirmed, quote_fresh, rr, economic
+    )
+    decision["m15_lifecycle"] = lifecycle or "SIN_PREALERTA"
+    decision["entry_level_immutable"] = True
+    decision["execution_price"] = False
+    explanation = gedeon_explain_decision(decision, market)
+    return {
+        "available": True,
+        "version": "gedeon-2.0-capabilities-test",
+        "mode": "OBSERVATION_ONLY",
+        "capabilities": {
+            "market_intelligence": market,
+            "economic_intelligence": economic,
+            "statistical_memory": memory,
+            "decision_intelligence": decision,
+            "explanatory_intelligence": {"text": explanation, "source": "structured_live_decision"},
+        },
+        "safety": {
+            "provider": "BiQuote",
+            "reference_only": True,
+            "execution_price": False,
+            "signals_activated": False,
+            "orders_sent": False,
+            "automatic_strategy_changes": False,
+            "economic_news_blocks_signals": False,
+        },
+    }
 
 
 @app.route("/api/research/biquote/analysis", methods=["GET"])
@@ -1336,6 +1619,18 @@ def analysis():
                     "reason": "No se pudo verificar el ciclo M15 en el almacenamiento. Se bloquea la entrada hasta recuperar la sincronización.",
                     "m15_prealert_lifecycle": "ESTADO_NO_VERIFICADO",
                 })
+
+        if DATA_MODE == "biquote" and BIQUOTE_RESEARCH_ENABLED and interval == "15min":
+            try:
+                response_payload["gedeon_intelligence"] = build_gedeon_capabilities(response_payload)
+            except Exception:
+                app.logger.exception("No se pudo construir la inteligencia coordinada Gedeón TEST.")
+                response_payload["gedeon_intelligence"] = {
+                    "available": False,
+                    "mode": "OBSERVATION_ONLY",
+                    "automatic_strategy_changes": False,
+                    "reason": "La capa de inteligencia no está disponible; el análisis técnico original no se modifica.",
+                }
 
         return jsonify(response_payload)
     except requests.RequestException:

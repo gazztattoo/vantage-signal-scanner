@@ -268,6 +268,20 @@ def build_learning_summary(
             "status": "CANDIDATE" if n >= MIN_PATTERN_SAMPLE and lower >= 0.35 else "OBSERVING",
         })
 
+    pre_entry_observations = [
+        row for row in active_cases
+        if row.get("decision_type") == "VALIDATED"
+        and isinstance(row.get("counterfactual"), dict)
+        and (
+            row["counterfactual"].get("status") == "WATCHING_NO_ENTRY"
+            or row["counterfactual"].get("pre_entry_max_adverse_r") is not None
+        )
+    ]
+    pre_entry_adverse_values = [
+        float(row["counterfactual"]["pre_entry_max_adverse_r"])
+        for row in pre_entry_observations
+        if row["counterfactual"].get("pre_entry_max_adverse_r") is not None
+    ]
     counterfactual_cases = [
         row for row in active_cases
         if row.get("decision_type") == "VALIDATED"
@@ -335,6 +349,10 @@ def build_learning_summary(
             "evaluated": len(counterfactual_cases),
             "awaiting_outcome": max(0, sum(row.get("decision_type") == "VALIDATED" for row in active_cases) - len(counterfactual_cases)),
             "entry_triggered": len(counterfactual_filled),
+            "pre_entry_observations": len(pre_entry_observations),
+            "pre_entry_adverse_at_least_half_r": sum(value >= 0.5 for value in pre_entry_adverse_values),
+            "max_pre_entry_adverse_r": round(max(pre_entry_adverse_values), 4) if pre_entry_adverse_values else None,
+            "pre_entry_is_not_trade_pnl": True,
             "manual_trade_registered": sum(row["counterfactual"].get("manual_trade_tracking") == "REGISTERED" for row in counterfactual_cases),
             "manual_trade_not_registered": sum(row["counterfactual"].get("manual_trade_tracking") == "NOT_REGISTERED" for row in counterfactual_cases),
             "manual_trade_tracking_unknown": sum(row["counterfactual"].get("manual_trade_tracking") == "UNKNOWN" for row in counterfactual_cases),

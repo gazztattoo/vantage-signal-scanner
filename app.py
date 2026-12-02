@@ -2173,7 +2173,7 @@ def resolve_pending_signal_outcomes(symbol, interval, recent_candles):
     if response.status_code != 200:
         return {"resolved": 0, "expired": 0, "no_entry": 0, "ambiguous": 0, "errors": 1}
 
-    from learning_engine import evaluate_counterfactual_path
+    from learning_engine import evaluate_counterfactual_path, measure_pre_entry_excursion
     import hashlib
 
     resolved = expired = no_entry = ambiguous = errors = 0
@@ -2220,7 +2220,46 @@ def resolve_pending_signal_outcomes(symbol, interval, recent_candles):
                 first_eligible_time,
                 max_lifetime_candles=24,
             )
+            pre_entry_observation = measure_pre_entry_excursion(
+                signal["direction"],
+                float(signal["entry_price"]),
+                float(signal["stop_loss"]),
+                normalized_candles,
+                first_eligible_time,
+            )
             if replay is None:
+                # Persist the adverse path on every scan without closing the
+                # signal or calling it a loss. The original entry/SL/TP stay immutable.
+                if pre_entry_observation:
+                    signal_key = signal.get("signal_key") or "|".join((
+                        symbol, interval, signal["direction"], str(signal.get("candle_time") or "")
+                    ))
+                    case_key = hashlib.sha256((signal_key + "|VALIDATED").encode("utf-8")).hexdigest()
+                    observation = {
+                        **pre_entry_observation,
+                        "source": "BIQUOTE_CLOSED_CANDLES_PRE_ENTRY_OBSERVATION",
+                        "reference_only": True,
+                        "levels": {
+                            "entry": float(signal["entry_price"]),
+                            "stop_loss": float(signal["stop_loss"]),
+                            "take_profit": float(signal["take_profit"]),
+                        },
+                    }
+                    case_patch = requests.patch(
+                        SUPABASE_URL + "/rest/v1/gss_test_learning_cases",
+                        params={"case_key": "eq." + case_key},
+                        headers={**supabase_headers(), "Prefer": "return=minimal"},
+                        json={
+                            "counterfactual": observation,
+                            "evaluated_at": datetime.now(timezone.utc).isoformat(),
+                        },
+                        timeout=8,
+                    )
+                    if case_patch.status_code not in (200, 204):
+                        app.logger.warning(
+                            "No se pudo actualizar la observación preentrada TEST case_key=%s http=%s",
+                            case_key, case_patch.status_code,
+                        )
                 continue
 
             status = replay["status"]
@@ -2310,6 +2349,7 @@ def resolve_pending_signal_outcomes(symbol, interval, recent_candles):
                 manual_trade_tracking = "UNKNOWN"
 
             counterfactual = {
+                **(pre_entry_observation or {}),
                 **replay,
                 "entry_candle_time": replay["entry_candle_time"].isoformat()
                     if replay.get("entry_candle_time") else None,

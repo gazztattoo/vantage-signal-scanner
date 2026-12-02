@@ -733,6 +733,7 @@ select,button{border-radius:9px}
 
 <section class="toolbar" aria-label="Notificaciones">
   <button id="pushToggle" type="button">🔔 Activar notificaciones</button>
+  <button id="pushTestButton" type="button" style="display:none;background:#172b3a;color:#c5eaff;border:1px solid #31546c;box-shadow:none">📨 Enviar prueba</button>
   <span class="hint" id="pushStatus">Notificaciones desactivadas</span>
 </section>
 
@@ -1723,6 +1724,7 @@ scannerInterval.addEventListener("change",()=>{
 
 const pushStatus=document.getElementById("pushStatus");
 const pushToggleButton=document.getElementById("pushToggle");
+const pushTestButton=document.getElementById("pushTestButton");
 const PUSH_API=API_BASE+"/api/push";
 async function fetchCurrentPushKey(){
   const response=await fetch(PUSH_API+"/public-key",{cache:"no-store"});
@@ -1759,6 +1761,7 @@ async function removeServerPushSubscription(subscription){
   }).catch(()=>null);
 }
 async function restorePushState(){
+  pushTestButton.style.display="none";
   try{
     if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window)){
       pushStatus.textContent="Notificaciones no disponibles en este navegador";
@@ -1776,6 +1779,7 @@ async function restorePushState(){
       if(await pushSubscriptionMatchesCurrentKey(subscription,key)){
         pushStatus.textContent="Notificaciones activadas en este dispositivo";
         pushToggleButton.textContent="🔕 Desactivar notificaciones";
+        pushTestButton.style.display="inline-block";
       }else{
         pushStatus.textContent="La suscripción anterior necesita actualizarse";
         pushToggleButton.textContent="🔄 Reparar notificaciones";
@@ -1830,6 +1834,28 @@ pushToggleButton.addEventListener("click",async()=>{
       pushStatus.textContent="Notificaciones activadas y actualizadas en este dispositivo";
     }
   }catch(error){pushStatus.textContent=error.message||"No se pudo cambiar el estado de las notificaciones.";}
+pushTestButton.addEventListener("click",async()=>{
+  pushTestButton.disabled=true;
+  pushTestButton.textContent="Enviando…";
+  try{
+    const registration=await navigator.serviceWorker.ready;
+    const subscription=await registration.pushManager.getSubscription();
+    if(!subscription)throw new Error("Este dispositivo no tiene una suscripción activa.");
+    const response=await fetch(PUSH_API+"/test",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({endpoint:subscription.endpoint})
+    });
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok||!result.ok)throw new Error(result.error||("Error HTTP "+response.status));
+    pushStatus.textContent="Prueba enviada a este iPhone · "+result.sent+"/1";
+  }catch(error){
+    pushStatus.textContent=error.message||"No se pudo enviar la prueba.";
+  }finally{
+    pushTestButton.disabled=false;
+    pushTestButton.textContent="📨 Enviar prueba";
+  }
+});
   finally{await restorePushState();}
 });</script>
 

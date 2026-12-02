@@ -197,6 +197,25 @@ class M15LifecycleTests(unittest.TestCase):
             expired, "PREPARAR_VENTA", now=NOW, max_age_minutes=20
         ))
 
+    def test_validation_rejects_m15_context_older_than_ten_minutes(self):
+        stale = {
+            **self.context,
+            "candle_time": (NOW - timedelta(minutes=26)).isoformat(),
+        }
+        ahead_quote = {**QUOTE, "bid": 3614.0, "ask": 3614.2}
+        result = evaluate_m15_confirmation(stale, M5, M30, ahead_quote, now=NOW)
+        self.assertFalse(result["valid"])
+        self.assertIn("10 minutos", result["reason"])
+
+    def test_validation_accepts_m15_context_at_ten_minute_limit(self):
+        at_limit = {
+            **self.context,
+            "candle_time": (NOW - timedelta(minutes=25)).isoformat(),
+        }
+        ahead_quote = {**QUOTE, "bid": 3614.0, "ask": 3614.2}
+        result = evaluate_m15_confirmation(at_limit, M5, M30, ahead_quote, now=NOW)
+        self.assertTrue(result["valid"])
+
     def test_expired_prealert_is_rejected(self):
         stale = {
             **self.context,

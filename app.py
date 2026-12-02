@@ -1585,7 +1585,7 @@ def analysis():
                         active_context = restore_m15_prealert_context(
                             latest_row.get("fingerprint"),
                             latest_direction,
-                            max_age_minutes=20,
+                            max_age_minutes=10,
                         )
                         live_quote = {}
                         if active_context:
@@ -3342,7 +3342,7 @@ def push_scan():
                     saved_active_context = restore_m15_prealert_context(
                         saved_row.get("fingerprint") if saved_row else None,
                         saved_row.get("direction") if saved_row else None,
-                        max_age_minutes=20,
+                        max_age_minutes=10,
                     )
                     active_prealert_invalidation_reason = prealert_invalidation_reason(
                         saved_active_context, data
@@ -3381,7 +3381,7 @@ def push_scan():
                             m15_prealert_context = restore_m15_prealert_context(
                                 saved_row.get("fingerprint") if saved_row else None,
                                 saved_row.get("direction") if saved_row else None,
-                                max_age_minutes=20,
+                                max_age_minutes=10,
                             )
                             if (
                                 m15_prealert_context
@@ -3421,9 +3421,9 @@ def push_scan():
                                 age_minutes = (
                                     datetime.now(timezone.utc) - candle_close
                                 ).total_seconds() / 60.0
-                                if age_minutes > 20 and raw_side in ("BUY", "SELL"):
+                                if age_minutes > 10 and raw_side in ("BUY", "SELL"): 
                                     direction = "PREALERTA_EXPIRADA"
-                                    terminal_prealert_reason = "La prealerta M15 cumplió 20 minutos sin confirmación M5."
+                                    terminal_prealert_reason = "La prealerta M15 cumplió 10 minutos sin confirmación M5."
                                 elif (
                                     raw_side in ("BUY", "SELL")
                                     and prealert_quote.get("accepted") is True
@@ -3568,7 +3568,7 @@ def push_scan():
                     persisted_context = restore_m15_prealert_context(
                         prealert_row.get("fingerprint"),
                         prealert_row.get("direction"),
-                        max_age_minutes=20,
+                        max_age_minutes=10,
                     )
                     try:
                         persisted_at = datetime.fromisoformat(
@@ -3582,13 +3582,13 @@ def push_scan():
                     except (TypeError, ValueError):
                         persisted_age = float("inf")
                     minimum_lead_elapsed = prealert_minimum_lead_elapsed(
-                        prealert_row.get("created_at"), scan_started_at, minimum_seconds=240
+                        prealert_row.get("created_at"), scan_started_at, minimum_seconds=0
                     )
                     if not (
                         prealert_row.get("direction") == expected_prealert
                         and persisted_context is not None
                         and same_m15_plan(persisted_context, m15_prealert_context)
-                        and -60 <= persisted_age <= 20 * 60
+                        and -60 <= persisted_age <= 10 * 60
                         and minimum_lead_elapsed
                     ):
                         results.append({
@@ -3763,7 +3763,7 @@ def push_scan():
                         stored_context = restore_m15_prealert_context(
                             previous_rows[0].get("fingerprint") if previous_rows else None,
                             previous_direction,
-                            max_age_minutes=20,
+                            max_age_minutes=10,
                         )
                         same_signal = bool(
                             stored_context
@@ -3794,7 +3794,7 @@ def push_scan():
                                     previous_context = restore_m15_prealert_context(
                                         previous_rows[0].get("fingerprint") if previous_rows else None,
                                         previous_direction,
-                                        max_age_minutes=20,
+                                        max_age_minutes=10,
                                     )
                                     prealert_is_recent = (
                                         previous_context is not None

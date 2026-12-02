@@ -760,6 +760,19 @@ select,button{border-radius:9px}
   </article>
 </section>
 
+<section id="gedeonCapabilities" class="data-panel" style="margin:18px 0;padding:16px;border:1px solid var(--line,#30343b);border-radius:14px;background:var(--panel,#11151b)">
+  <div style="font-weight:800;letter-spacing:.04em">GEDEÓN 2.0 · CINCO CAPACIDADES CONECTADAS</div>
+  <div id="gedeonCapabilitiesStatus" style="margin:10px 0;color:var(--muted);font-size:12px">Esperando análisis coordinado M15…</div>
+  <div id="gedeonCapabilitiesGrid" class="stat-grid" style="margin-top:10px">
+    <div class="stat"><span>INTELIGENCIA DE MERCADO</span><strong>—</strong></div>
+    <div class="stat"><span>INTELIGENCIA ECONÓMICA</span><strong>—</strong></div>
+    <div class="stat"><span>MEMORIA ESTADÍSTICA</span><strong>—</strong></div>
+    <div class="stat"><span>INTELIGENCIA DE DECISIÓN</span><strong>—</strong></div>
+    <div class="stat"><span>INTELIGENCIA EXPLICATIVA</span><strong>—</strong></div>
+  </div>
+  <div id="gedeonCapabilitiesExplanation" style="margin-top:12px;padding:12px;border:1px solid var(--line,#30343b);border-radius:10px;font-size:12px;line-height:1.55;color:var(--muted)">La explicación se construye a partir de datos y decisiones registrados por el motor TEST.</div>
+  <p style="font-size:10px;line-height:1.5;color:var(--muted);margin:12px 0 0">BiQuote es una fuente de referencia, no un precio de ejecución Vantage. Noticias como contexto, no como veto. Esta capa observa y explica; no cambia señales, no envía órdenes y no modifica la estrategia automáticamente.</p>
+</section>
 
 
 
@@ -1432,6 +1445,43 @@ async function checkServerHealth(){
   }
 }
 
+function renderGedeonCapabilities(report){
+  const status=document.getElementById("gedeonCapabilitiesStatus");
+  const grid=document.getElementById("gedeonCapabilitiesGrid");
+  const explanation=document.getElementById("gedeonCapabilitiesExplanation");
+  if(!status||!grid||!explanation)return;
+  if(!report||report.available!==true){
+    status.textContent="CAPA DE INTELIGENCIA NO DISPONIBLE · El análisis técnico principal permanece independiente.";
+    explanation.textContent=report?.reason||"No se recibió el informe coordinado.";
+    return;
+  }
+  const caps=report.capabilities||{};
+  const market=caps.market_intelligence||{};
+  const frames=market.timeframes||{};
+  const order=["H4","H1","M30","M15","M5"];
+  const frameText=order.map(tf=>{
+    const f=frames[tf]||{};
+    const trend=f.trend==="BULLISH"?"ALCISTA":f.trend==="BEARISH"?"BAJISTA":f.trend==="MIXED"?"MIXTA":"SIN HISTORIAL";
+    return tf+" "+trend;
+  }).join(" · ");
+  const economic=caps.economic_intelligence||{};
+  const memory=caps.statistical_memory||{};
+  const decision=caps.decision_intelligence||{};
+  const confirmed=Number(memory.resolved_signals||0);
+  const observed=Number(memory.observed_signals||0);
+  const events=(economic.verified_high_impact_events||[]).length;
+  const labels=[
+    ["MERCADO · "+(market.agreement==="ALIGNED"?"ALINEADO":market.agreement==="MIXED"?"MIXTO":"PARCIAL"),frameText],
+    ["ECONOMÍA · "+(economic.provider_available?"CALENDARIO CONECTADO":"SIN CALENDARIO"),events+" eventos USD de alto impacto en la ventana"],
+    ["MEMORIA · "+(memory.available?"CONECTADA":"NO DISPONIBLE"),observed+" señales observadas · "+confirmed+" resultados confirmados · "+(memory.counterfactual_followup?.no_entry||0)+" sin entrada (no son pérdidas)"],
+    ["DECISIÓN · "+esc(decision.verdict||"SIN ESTADO"),(decision.reasons||[]).join(" ")||"Sin motivo registrado"],
+    ["EXPLICACIÓN · "+(caps.explanatory_intelligence?"ACTIVA":"NO DISPONIBLE"),"Basada en la evidencia estructurada de esta lectura"]
+  ];
+  grid.innerHTML=labels.map(item=>'<div class="stat"><span>'+esc(item[0])+'</span><strong style="font-size:12px;line-height:1.45;display:block;margin-top:6px;white-space:normal">'+esc(item[1])+'</strong></div>').join("");
+  status.textContent="CINCO CAPACIDADES CONECTADAS · "+esc(report.version||"Gedeón 2.0")+" · "+esc(report.mode||"OBSERVATION_ONLY");
+  explanation.textContent=(caps.explanatory_intelligence||{}).text||"No hay explicación disponible.";
+}
+
 async function update(){
   // A push deep-link must keep the exact alert snapshot visible until the user
   // explicitly asks for a fresh live analysis.
@@ -1453,6 +1503,7 @@ async function update(){
     const data=await response.json().catch(()=>({}));
     if(!response.ok||data.error)throw new Error(data.error||("Error HTTP "+response.status));
     cards.innerHTML=render(markets[0],data,null,false);
+    renderGedeonCapabilities(data.gedeon_intelligence);
     
     updateDeskTimeframes(data);
     updateOverview([{m:markets[0],d:data}]);

@@ -178,11 +178,36 @@ jobs:
                   "news_available": data["news_context"].get("available"),
               }))
 
+          if interval == "15min":
+              capabilities = data.get("gedeon_intelligence") or {}
+              require(capabilities.get("available") is True, "M15 five-capability integration is unavailable")
+              joined = capabilities.get("capabilities") or {}
+              require(all(key in joined for key in (
+                  "market_intelligence", "economic_intelligence", "statistical_memory",
+                  "decision_intelligence", "explanatory_intelligence"
+              )), "One or more Gedeon capabilities are not connected")
+              market = joined["market_intelligence"]
+              require(set((market.get("timeframes") or {}).keys()) == {"H4", "H1", "M30", "M15", "M5"},
+                      "Market intelligence did not report all five timeframes")
+              safety = capabilities.get("safety") or {}
+              require(safety.get("reference_only") is True and safety.get("execution_price") is False
+                      and safety.get("signals_activated") is False and safety.get("orders_sent") is False
+                      and safety.get("automatic_strategy_changes") is False,
+                      "Gedeon capability layer crossed a TEST safety boundary")
+              print("GEDEON_CAPABILITIES:", json.dumps({
+                  "version": capabilities.get("version"),
+                  "mode": capabilities.get("mode"),
+                  "timeframes": market.get("timeframes"),
+                  "memory_available": joined["statistical_memory"].get("available"),
+                  "decision": joined["decision_intelligence"].get("verdict"),
+                  "automatic_strategy_changes": safety.get("automatic_strategy_changes"),
+              }))
+
           panel_url = panel + "/panel_escaner_vantage.html"
           html = get_text_until(panel_url, '<select id="interval" aria-label="Seleccionar temporalidad">')
-          worker = get_text_until(panel + "/service-worker.js", "global-signal-scanner-shell-v37")
+          worker = get_text_until(panel + "/service-worker.js", "global-signal-scanner-shell-v38")
           require("XAU/USD" in html and "goldNewsEvents" in html, "Panel is missing the gold/news UI")
-          require("global-signal-scanner-shell-v37" in worker, "PWA cache v37 is not deployed")
+          require("global-signal-scanner-shell-v38" in worker, "PWA cache v38 is not deployed")
           require("M15 · señal final" in html, "Panel does not identify M15 as the final signal timeframe")
           require('<select id="interval" aria-label="Seleccionar temporalidad">' in html and '<option value="5min">M5 · consulta</option>' in html and '<option value="30min">M30 · manual</option>' in html, "Timeframe selector options are missing")
           require('id="interval" disabled' not in html, "Timeframe selector must remain enabled")
@@ -206,7 +231,7 @@ jobs:
               "signals_activated": bridge.get("signals_activated"),
               "orders_sent": bridge.get("orders_sent"),
           }))
-          print("PANEL: HTTP 200; M5/M15 selector restored, M30 manual; automatic signal-level trade tracking active; PWA cache v37 present")
+          print("PANEL: HTTP 200; M5/M15 selector restored, M30 manual; automatic signal-level trade tracking active; PWA cache v38 present")
 
           try:
               push = get_json(api + "/api/push/public-key", attempts=2, delay=2)

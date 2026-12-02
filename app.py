@@ -927,6 +927,11 @@ def build_gedeon_capabilities(payload):
     except (requests.RequestException, RuntimeError, ValueError, TypeError) as exc:
         app.logger.warning("Gedeon statistical memory unavailable: %s", str(exc)[:180])
         memory = {"available": False, "error": str(exc)[:180], "automatic_strategy_changes": False}
+    try:
+        memory["learning_review"] = run_gss_learning_review()
+    except Exception:
+        app.logger.exception("No se pudo obtener la revisión de aprendizaje TEST.")
+        memory["learning_review"] = {"available": False, "status": "UNAVAILABLE", "automatic_strategy_changes": False}
 
     lifecycle = str(payload.get("m15_prealert_lifecycle") or "").upper()
     side = str(payload.get("pre_signal_side") or "").upper()
@@ -4132,6 +4137,261 @@ def _learning_access_ok():
         return False
 
 
+
+# Evidence-gated TEST learning review. It persists research findings only.
+GSS_LEARNING_REVIEW_TTL_SECONDS = 900
+GSS_LEARNING_REVIEW_CACHE = {"stored_at": 0.0, "payload": None}
+
+
+def run_gss_learning_review(force=False):
+    now_mono = time.monotonic()
+    cached = GSS_LEARNING_REVIEW_CACHE.get("payload")
+    if (
+        not force and cached
+        and now_mono - GSS_LEARNING_REVIEW_CACHE["stored_at"] < GSS_LEARNING_REVIEW_TTL_SECONDS
+    ):
+        return dict(cached)
+
+    version = os.environ.get("GSS_STRATEGY_VERSION", "gss-test-v1")
+    now = datetime.now(timezone.utc)
+    try:
+        # After a process restart, reuse a recent persisted review instead of
+        # writing duplicate rows inside the 15-minute review window.
+        latest = requests.get(
+            SUPABASE_URL + "/rest/v1/gss_test_learning_reviews",
+            params={
+                "select": "id,created_at,status,recommendation,metrics,findings",
+                "strategy_version": "eq." + version,
+                "order": "created_at.desc",
+                "limit": "1",
+            },
+            headers=supabase_headers(),
+            timeout=8,
+        )
+        if latest.status_code == 200 and latest.json() and not force:
+            row = latest.json()[0]
+            created = _gss_parse_aware_time(row.get("created_at"))
+            if created and (now - created).total_seconds() < GSS_LEARNING_REVIEW_TTL_SECONDS:
+                payload = {
+                    "available": True,
+                    "id": row.get("id"),
+                    "status": row.get("status"),
+                    "recommendation": row.get("recommendation"),
+                    "metrics": row.get("metrics") or {},
+                    "findings": row.get("findings") or [],
+                    "created_at": row.get("created_at"),
+                    "automatic_strategy_changes": False,
+                    "candidate_is_not_applied": True,
+                    "source": "PERSISTED_TEST_REVIEW",
+                }
+                GSS_LEARNING_REVIEW_CACHE.update({"stored_at": now_mono, "payload": payload})
+                return payload
+
+        cases_response = requests.get(
+            SUPABASE_URL + "/rest/v1/gss_test_learning_cases",
+            params={
+                "select": "case_key,decision_type,side,timeframe,strategy_version,context,outcome_status,outcome_r,outcome_source,counterfactual,created_at",
+                "symbol": "eq.XAU/USD",
+                "order": "created_at.asc",
+                "limit": "500",
+            },
+            headers=supabase_headers(),
+            timeout=8,
+        )
+        history_response = requests.get(
+            SUPABASE_URL + "/rest/v1/signal_history",
+            params={
+                "select": "timeframe,candle_time,direction,status,result_r,result_source,signal_at",
+                "symbol": "eq.XAU/USD",
+                "order": "signal_at.desc",
+                "limit": "500",
+            },
+            headers=supabase_headers(),
+            timeout=8,
+        )
+        if cases_response.status_code != 200 or history_response.status_code != 200:
+            raise RuntimeError("No se pudo leer la memoria histórica para la revisión TEST.")
+
+        cases = cases_response.json()
+        verified = {}
+        for history in history_response.json():
+            source = str(history.get("result_source") or "").upper()
+            status = history.get("status")
+            if status not in ("TP", "SL") or not source.startswith(("USER_CONFIRMED", "BROKER_CONFIRMED")):
+                continue
+            side = "BUY" if history.get("direction") == "COMPRA" else "SELL"
+            verified[(history.get("timeframe"), str(history.get("candle_time") or ""), side)] = history
+        for case in cases:
+            context = case.get("context") if isinstance(case.get("context"), dict) else {}
+            key = (case.get("timeframe"), str(context.get("candle_time") or ""), case.get("side"))
+            match = verified.get(key)
+            if match:
+                case["outcome_status"] = "WIN" if match["status"] == "TP" else "LOSS"
+                case["outcome_r"] = match.get("result_r")
+                case["outcome_source"] = (
+                    "USER_CONFIRMED" if str(match.get("result_source") or "").upper().startswith("USER_CONFIRMED")
+                    else "BROKER_CONFIRMED"
+                )
+
+        from learning_engine import build_learning_summary, evaluate_shadow_rule_experiments
+        from hashlib import sha256
+
+        report = build_learning_summary(cases, strategy_version=version)
+        current_cases = [row for row in cases if row.get("strategy_version") == version]
+        experiment = evaluate_shadow_rule_experiments(current_cases, version)
+        actual_patterns = report.get("patterns") or []
+        counterfactual_patterns = (report.get("counterfactual") or {}).get("patterns") or []
+        stored_pattern_count = 0
+
+        for source_name, items in (
+            ("VERIFIED_EXECUTED", actual_patterns),
+            ("COUNTERFACTUAL_REPLAY", counterfactual_patterns),
+        ):
+            for item in items:
+                dimension = str(item.get("dimension") or "unknown")
+                value = str(item.get("value") or "unknown")
+                key = sha256((version + "|" + source_name + "|" + dimension + "|" + value).encode("utf-8")).hexdigest()
+                sample_count = int(item.get("sample_count") or 0)
+                average_r = item.get("average_r")
+                lower = item.get("wilson_95_lower")
+                # A descriptive counterfactual pattern is never marked validated.
+                pattern_status = "OBSERVING"
+                if (
+                    source_name == "VERIFIED_EXECUTED"
+                    and sample_count >= 30
+                    and lower is not None and float(lower) >= 0.50
+                    and average_r is not None and float(average_r) > 0.10
+                ):
+                    pattern_status = "CANDIDATE"
+                pattern_payload = {
+                    "pattern_key": key,
+                    "dimension": source_name + ":" + dimension,
+                    "pattern_value": value,
+                    "sample_count": sample_count,
+                    "wins": int(item.get("wins") or 0),
+                    "losses": int(item.get("losses") or 0),
+                    "average_r": average_r,
+                    "false_prealerts": 0,
+                    "confidence": lower,
+                    "evidence": {
+                        "strategy_version": version,
+                        "source": source_name,
+                        "win_rate": item.get("win_rate"),
+                        "wilson_95_lower": lower,
+                        "minimum_sample": 30 if source_name == "VERIFIED_EXECUTED" else 50,
+                        "counterfactual_is_not_user_pnl": source_name == "COUNTERFACTUAL_REPLAY",
+                    },
+                    "status": pattern_status,
+                    "updated_at": now.isoformat(),
+                }
+                saved = requests.post(
+                    SUPABASE_URL + "/rest/v1/gss_test_learning_patterns",
+                    params={"on_conflict": "pattern_key"},
+                    headers={**supabase_headers(), "Prefer": "resolution=merge-duplicates,return=minimal"},
+                    json=pattern_payload,
+                    timeout=8,
+                )
+                if saved.status_code not in (200, 201, 204):
+                    app.logger.warning("No se pudo guardar un patrón de aprendizaje TEST; HTTP %s", saved.status_code)
+                else:
+                    stored_pattern_count += 1
+
+        diagnostics = report.get("error_diagnostics") or {}
+        weaknesses = diagnostics.get("recurring_weaknesses") or []
+        promising = [
+            item for item in (experiment.get("experiments") or [])
+            if item.get("status") == "PROMISING_FOR_LAB"
+        ]
+        if promising:
+            review_status = "READY_FOR_LAB"
+            best = promising[0]
+            recommendation = (
+                "Hay una variante candidata para otra prueba aislada: excluir como hipótesis el contexto "
+                + str(best.get("dimension")) + "=" + str(best.get("value"))
+                + ". Mejoró el holdout histórico; todavía no se aplica al motor ni a Producción."
+            )
+        elif experiment.get("status") == "NO_PROMISING_VARIANT":
+            review_status = "OBSERVATION"
+            recommendation = (
+                "La muestra permite comparar variantes, pero ninguna mejoró el holdout con el umbral exigido. "
+                "Mantener la estrategia base y seguir observando; no introducir filtros nuevos."
+            )
+        else:
+            review_status = "NEEDS_MORE_DATA"
+            recommendation = (
+                "Muestra insuficiente para autocorrección. Seguir recopilando señales validadas y sus recorridos "
+                "contrafactuales; no cambiar filtros ni niveles."
+            )
+
+        legacy_count = sum(row.get("strategy_version") != version for row in cases)
+        findings = [
+            {"type": "verified_patterns", "items": actual_patterns[:10]},
+            {"type": "counterfactual_patterns", "items": counterfactual_patterns[:10]},
+            {"type": "repeated_weaknesses", "items": weaknesses[:10]},
+            {"type": "shadow_rule_experiments", "items": (experiment.get("experiments") or [])[:10]},
+        ]
+        window_start = min(
+            (str(row.get("created_at")) for row in current_cases if row.get("created_at")),
+            default=None,
+        )
+        metrics = {
+            "current_version_cases": len(current_cases),
+            "legacy_cases_excluded": legacy_count,
+            "verified_resolved": report.get("resolved_verified", 0),
+            "verified_win_rate": report.get("win_rate"),
+            "verified_average_r": report.get("average_r"),
+            "counterfactual_evaluated": (report.get("counterfactual") or {}).get("evaluated", 0),
+            "counterfactual_no_entry": (report.get("counterfactual") or {}).get("no_entry", 0),
+            "counterfactual_ambiguous": (report.get("counterfactual") or {}).get("ambiguous", 0),
+            "shadow_experiment": experiment,
+            "patterns_upserted": stored_pattern_count,
+            "automatic_strategy_changes": False,
+        }
+        review_row = {
+            "strategy_version": version,
+            "window_start": window_start,
+            "window_end": now.isoformat(),
+            "sample_count": int(experiment.get("sample_count") or 0),
+            "metrics": metrics,
+            "findings": findings,
+            "recommendation": recommendation,
+            "status": review_status,
+        }
+        inserted = requests.post(
+            SUPABASE_URL + "/rest/v1/gss_test_learning_reviews",
+            headers={**supabase_headers(), "Prefer": "return=representation"},
+            json=review_row,
+            timeout=8,
+        )
+        if inserted.status_code not in (200, 201):
+            raise RuntimeError("No se pudo guardar la revisión de aprendizaje TEST.")
+        rows = inserted.json() if inserted.content else []
+        row_id = rows[0].get("id") if rows and isinstance(rows[0], dict) else None
+        payload = {
+            "available": True,
+            "id": row_id,
+            "status": review_status,
+            "recommendation": recommendation,
+            "metrics": metrics,
+            "findings": findings,
+            "created_at": now.isoformat(),
+            "automatic_strategy_changes": False,
+            "candidate_is_not_applied": True,
+            "source": "LIVE_TEST_EVIDENCE_REVIEW",
+        }
+        GSS_LEARNING_REVIEW_CACHE.update({"stored_at": now_mono, "payload": payload})
+        return payload
+    except (requests.RequestException, RuntimeError, ValueError, TypeError) as exc:
+        app.logger.exception("No se pudo ejecutar la revisión de aprendizaje TEST: %s", str(exc)[:180])
+        return {
+            "available": False,
+            "status": "UNAVAILABLE",
+            "reason": "La revisión de aprendizaje no pudo completarse.",
+            "automatic_strategy_changes": False,
+            "candidate_is_not_applied": True,
+        }
+
+
 @app.route("/api/learning/summary", methods=["GET"])
 def learning_summary():
     # This endpoint exposes aggregate TEST learning metrics only; raw cases and
@@ -4205,6 +4465,7 @@ def learning_summary():
             "last_updated": datetime.now(timezone.utc).isoformat(),
             "message": "Memoria activa. Las mejoras no se aplican automáticamente.",
         })
+        report["learning_review"] = run_gss_learning_review()
         return jsonify(report), 200
     except (requests.RequestException, RuntimeError, ValueError):
         app.logger.exception("No se pudo construir el resumen de aprendizaje TEST.")

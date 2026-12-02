@@ -1468,12 +1468,18 @@ function renderGedeonCapabilities(report){
   const memory=caps.statistical_memory||{};
   const decision=caps.decision_intelligence||{};
   const confirmed=Number(memory.resolved_signals||0);
-  const observed=Number(memory.observed_signals||0);
+  const currentCases=Number(memory.current_version_cases||0);
+  const legacyCases=Number(memory.legacy_cases_separated||0);
+  const similarCount=Number(memory.similar_case_count||0);
+  const bestSimilar=(memory.similar_cases||[])[0];
+  const similarText=bestSimilar
+    ?similarCount+" casos comparables · mejor coincidencia "+Math.round(Number(bestSimilar.similarity||0)*100)+"% ("+esc(bestSimilar.counterfactual_status||"sin resultado")+")"
+    :"sin casos comparables de esta versión todavía";
   const events=(economic.verified_high_impact_events||[]).length;
   const labels=[
     ["MERCADO · "+(market.agreement==="ALIGNED"?"ALINEADO":market.agreement==="MIXED"?"MIXTO":"PARCIAL"),frameText],
     ["ECONOMÍA · "+(economic.provider_available?"CALENDARIO CONECTADO":"SIN CALENDARIO"),events+" eventos USD de alto impacto en la ventana"],
-    ["MEMORIA · "+(memory.available?"CONECTADA":"NO DISPONIBLE"),observed+" señales observadas · "+confirmed+" resultados confirmados · "+(memory.counterfactual_followup?.no_entry||0)+" sin entrada (no son pérdidas)"],
+    ["MEMORIA · "+(memory.available?"CONECTADA":"NO DISPONIBLE"),currentCases+" casos actuales · "+legacyCases+" históricos separados · "+confirmed+" resultados reales confirmados · "+similarText+" · "+(memory.counterfactual_followup?.no_entry||0)+" sin entrada (no son pérdidas)"],
     ["DECISIÓN · "+esc(decision.verdict||"SIN ESTADO"),(decision.reasons||[]).join(" ")||"Sin motivo registrado"],
     ["EXPLICACIÓN · "+(caps.explanatory_intelligence?"ACTIVA":"NO DISPONIBLE"),"Basada en la evidencia estructurada de esta lectura"]
   ];

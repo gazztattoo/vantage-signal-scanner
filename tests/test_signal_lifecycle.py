@@ -20,10 +20,10 @@ BASE = {
     "planned_take_profit": 3599.0, "atr14": 3.0,
     "candle_time": (NOW - timedelta(minutes=15)).isoformat(),
 }
-M5 = {"signal": "VENTA", "structure_trigger": "BREAKOUT", "primary_bias": "BEAR", "recent_impulse_direction": "BEAR", "candle_age_minutes": 1}
+M5 = {"signal": "VENTA", "structure_trigger": "BREAKOUT", "primary_bias": "BEAR", "recent_impulse_direction": "BEAR", "candle_age_minutes": 1, "candle_time": (NOW - timedelta(minutes=5)).isoformat()}
 M5_EARLY = {
     "signal": "PRESEÑAL", "pre_signal": True, "pre_signal_side": "SELL",
-    "primary_bias": "BEAR", "recent_impulse_direction": "BEAR", "score": 5, "candle_age_minutes": 1,
+    "primary_bias": "BEAR", "recent_impulse_direction": "BEAR", "score": 5, "candle_age_minutes": 1, "candle_time": (NOW - timedelta(minutes=5)).isoformat(),
     "structure": {"near_direction": "SELL", "distance_atr": 0.18},
 }
 M30 = {"primary_bias": "BEAR", "candle_age_minutes": 5}
@@ -102,6 +102,27 @@ class M15LifecycleTests(unittest.TestCase):
         self.assertTrue(result["valid"])
         self.assertEqual(result["entry"], 3613.0)
         self.assertEqual(result["entry_type"], "SELL_STOP")
+
+    def test_m5_candle_must_close_at_or_after_m15_close(self):
+        ahead_quote = {**QUOTE, "bid": 3614.0, "ask": 3614.2}
+        stale_m5 = {
+            **M5,
+            "candle_time": (NOW - timedelta(minutes=10)).isoformat(),
+        }
+        result = evaluate_m15_confirmation(
+            self.context, stale_m5, M30, ahead_quote, now=NOW
+        )
+        self.assertFalse(result["valid"])
+        self.assertIn("anterior al cierre de M15", result["reason"])
+
+    def test_m5_timestamp_is_required_for_temporal_confirmation(self):
+        ahead_quote = {**QUOTE, "bid": 3614.0, "ask": 3614.2}
+        missing_time = {key: value for key, value in M5.items() if key != "candle_time"}
+        result = evaluate_m15_confirmation(
+            self.context, missing_time, M30, ahead_quote, now=NOW
+        )
+        self.assertFalse(result["valid"])
+        self.assertIn("hora de cierre", result["reason"])
 
     def test_neutral_m5_bias_cannot_validate(self):
         quote = {**QUOTE, "bid": 3613.1, "ask": 3613.3}
@@ -237,6 +258,7 @@ class M15LifecycleTests(unittest.TestCase):
         buy_m5 = {
             "signal": "PRESEÑAL", "pre_signal": True, "pre_signal_side": "BUY",
             "primary_bias": "BULL", "recent_impulse_direction": "BULL", "score": 5, "candle_age_minutes": 1,
+            "candle_time": (NOW - timedelta(minutes=5)).isoformat(),
             "structure": {"near_direction": "BUY", "distance_atr": 0.18},
         }
         buy_m30 = {"primary_bias": "BULL", "candle_age_minutes": 5}

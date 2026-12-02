@@ -48,7 +48,7 @@ def build_m15_prealert_context(data: dict[str, Any]) -> dict[str, Any] | None:
     # after its 15-minute candle has closed, so lifecycle age starts at close.
     candle_close = _stamp(data.get("candle_time"))
     age = _age_minutes(candle_close + timedelta(minutes=15), datetime.now(timezone.utc)) if candle_close else None
-    if age is None or age < -2 or age > 20:
+    if age is None or age < -2 or age > 10:
         return None
     return {
         "side": data["pre_signal_side"],
@@ -122,7 +122,7 @@ def restore_m15_prealert_context(
     fingerprint: Any,
     direction: Any,
     now: datetime | None = None,
-    max_age_minutes: float = 20.0,
+    max_age_minutes: float = 10.0,
 ) -> dict[str, Any] | None:
     if not isinstance(direction, str) or not direction.startswith("PREPARAR_"):
         return None

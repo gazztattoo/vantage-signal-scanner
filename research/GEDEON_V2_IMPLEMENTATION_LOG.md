@@ -29,3 +29,19 @@ Ejecución: https://github.com/gazztattoo/vantage-signal-scanner/actions/runs/44
 - M30 continúa como análisis manual, no como motor automático.
 
 **Estado:** corrección del simulador y CI completados; estrategia no aprobada; no conectar a producción.
+
+## Paso 2 — contrato inicial de las cinco capacidades (02-12-2026)
+
+Se añadieron `research/gedeon_capabilities.py` y `tests/test_gold_gedeon_capabilities.py` en la rama `gedeon-2.0-research`. Es una capa de coordinación offline que consume datos ya disponibles; todavía no está conectada al API, al panel ni a producción.
+
+- **Inteligencia de mercado:** resume H4/H1/M30/M15/M5 por separado; declara falta de historial y no sustituye una temporalidad por otra.
+- **Inteligencia económica:** muestra únicamente eventos de alto impacto verificados; las noticias son contexto y nunca bloquean una señal.
+- **Memoria y aprendizaje estadístico:** agrupa resultados TP/SL/expirados/invalidados y distingue señales ejecutadas de las no ejecutadas por el usuario.
+- **Inteligencia decisional:** audita una decisión existente, evita perseguir entradas cuyo nivel ya fue cruzado y no ejecuta órdenes.
+- **Inteligencia interactiva:** explica el veredicto usando únicamente los motivos estructurados disponibles.
+
+Se amplió el workflow de investigación para ejecutar también las nuevas pruebas. El estado de CI de esta última modificación todavía debe verificarse; no se declara la batería aprobada hasta obtener un resultado satisfactorio.
+
+**Restricciones respetadas:** sin proveedores nuevos, sin gasto, sin despliegue Render, sin cambios de producción, sin notificaciones ni ejecución automática.
+
+**Pendiente:** ejecutar y corregir las pruebas; conectar cada capacidad a datos reales del motor TEST; validar el seguimiento de cada señal desde su creación hasta TP/SL/expiración aunque el usuario no la ejecute; verificar que la memoria estadística no modifica la estrategia con muestras insuficientes.

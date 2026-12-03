@@ -277,6 +277,7 @@ class M15LifecycleTests(unittest.TestCase):
         buy_m5 = {
             "signal": "PRESEÑAL", "pre_signal": True, "pre_signal_side": "BUY",
             "primary_bias": "BULL", "score": 5, "candle_age_minutes": 1,
+            "candle_time": (NOW - timedelta(minutes=5)).isoformat(),
             "structure": {"near_direction": "BUY", "distance_atr": 0.18},
         }
         buy_m30 = {"primary_bias": "BULL", "candle_age_minutes": 5}

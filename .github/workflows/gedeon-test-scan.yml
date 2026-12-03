@@ -1,6 +1,8 @@
-name: Gedeon TEST signal scan # manual diagnostic only
+name: Gedeon TEST signal scan
 
 on:
+  schedule:
+    - cron: "*/5 * * * *"
   push:
     paths:
       - ".github/workflows/gedeon-test-scan.yml"
@@ -26,8 +28,8 @@ jobs:
         run: |
           set -euo pipefail
           TOKEN_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=gedeon-test-scan"
-          OIDC_TOKEN="$(curl --fail --silent --show-error \
-            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+          OIDC_TOKEN="$(curl --fail --silent --show-error \\
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \\
             "${TOKEN_URL}" | jq -r '.value')"
           test -n "${OIDC_TOKEN}"
           echo "::add-mask::${OIDC_TOKEN}"
@@ -37,8 +39,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --max-time 60 \
-            "https://global-signal-push-test.onrender.com/api/analysis?symbol=XAU%2FUSD&interval=15min&client=panel" \
+          curl --fail --silent --show-error --max-time 60 \\
+            "https://global-signal-push-test.onrender.com/api/analysis?symbol=XAU%2FUSD&interval=15min&client=panel" \\
             | jq '{signal,reason,price,entry,planned_entry,stop_loss,take_profit,planned_stop_loss,planned_take_profit,pre_signal,pre_signal_side,primary_bias,score,buy_score,sell_score,quality_grade,atr14,candle_time,candle_age_minutes,provider,reference_only,execution_price,structure,wait_diagnostics,side_diagnostics}'
 
       - name: Inspect M5 confirmation and live BiQuote reference
@@ -46,12 +48,12 @@ jobs:
         run: |
           set -euo pipefail
           echo "M5:"
-          curl --fail --silent --show-error --max-time 60 \
-            "https://global-signal-push-test.onrender.com/api/analysis?symbol=XAU%2FUSD&interval=5min" \
+          curl --fail --silent --show-error --max-time 60 \\
+            "https://global-signal-push-test.onrender.com/api/analysis?symbol=XAU%2FUSD&interval=5min" \\
             | jq '{signal,reason,price,entry,pre_signal,pre_signal_side,primary_bias,score,quality_grade,candle_time,candle_age_minutes,structure}'
           echo "BiQuote live tick:"
-          curl --fail --silent --show-error --max-time 30 \
-            "https://global-signal-push-test.onrender.com/api/research/biquote/tick?symbol=XAU%2FUSD" \
+          curl --fail --silent --show-error --max-time 30 \\
+            "https://global-signal-push-test.onrender.com/api/research/biquote/tick?symbol=XAU%2FUSD" \\
             | jq '{accepted,bid,ask,mid,quote_age_seconds,provider,timestamp_utc}'
 
       - name: Run Gedeon TEST scanner
@@ -60,9 +62,9 @@ jobs:
           OIDC_TOKEN: ${{ steps.oidc.outputs.token }}
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --max-time 240 \
-            -X POST \
-            -H "Authorization: Bearer ${OIDC_TOKEN}" \
-            -H "Content-Type: application/json" \
-            --data '{}' \
+          curl --fail --silent --show-error --max-time 240 \\
+            -X POST \\
+            -H "Authorization: Bearer ${OIDC_TOKEN}" \\
+            -H "Content-Type: application/json" \\
+            --data '{}' \\
             https://global-signal-push-test.onrender.com/api/push/scan

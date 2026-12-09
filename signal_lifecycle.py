@@ -158,6 +158,53 @@ def restore_m15_prealert_context(
     return context
 
 
+
+def restore_expirable_m15_prealert_context(
+    fingerprint: Any,
+    direction: Any,
+    now: datetime | None = None,
+    min_age_minutes: float = 10.0,
+    max_age_minutes: float = 20.0,
+) -> dict[str, Any] | None:
+    """Restore only a recently expired prealert for its own terminal notification.
+
+    The normal active-context restore remains limited to ten minutes. This
+    separate path allows one delayed scan to report expiry, but rejects stale
+    prealerts left behind by a paused cron or unrelated later market candles.
+    """
+    if not isinstance(direction, str) or not direction.startswith("PREPARAR_"):
+        return None
+    if not isinstance(fingerprint, str) or not fingerprint.startswith(_PREALERT_PREFIX):
+        return None
+    try:
+        context = json.loads(fingerprint[len(_PREALERT_PREFIX):])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(context, dict) or context.get("side") not in ("BUY", "SELL"):
+        return None
+    expected = "PREPARAR_COMPRA" if context["side"] == "BUY" else "PREPARAR_VENTA"
+    if direction != expected:
+        return None
+    expected_entry_type = "BUY_STOP" if context["side"] == "BUY" else "SELL_STOP"
+    if context.get("entry_type", expected_entry_type) != expected_entry_type:
+        return None
+    context["entry_type"] = expected_entry_type
+    try:
+        for key in ("entry", "stop_loss", "take_profit", "atr"):
+            context[key] = float(context[key])
+        if min(context["entry"], context["stop_loss"], context["take_profit"], context["atr"]) <= 0:
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    now = now or datetime.now(timezone.utc)
+    candle_open = _stamp(context.get("candle_time"))
+    candle_close = candle_open + timedelta(minutes=15) if candle_open else None
+    age = _age_minutes(candle_close, now) if candle_close else None
+    if age is None or age < min_age_minutes or age > max_age_minutes:
+        return None
+    context["age_minutes"] = age
+    return context
+
 def evaluate_m15_confirmation(
     prealert: dict[str, Any] | None,
     m5: dict[str, Any],

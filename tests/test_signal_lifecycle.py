@@ -5,6 +5,7 @@ from signal_lifecycle import (
     build_m15_prealert_context,
     encode_m15_prealert_context,
     restore_m15_prealert_context,
+    restore_expirable_m15_prealert_context,
     evaluate_m15_confirmation,
     prealert_entry_not_crossed,
     prealert_invalidation_reason,
@@ -304,6 +305,27 @@ class M15LifecycleTests(unittest.TestCase):
     def test_invalid_stop_target_order_is_rejected(self):
         invalid = {**BASE, "planned_stop_loss": 3590.0, "planned_take_profit": 3620.0}
         self.assertIsNone(build_m15_prealert_context(invalid))
+
+    def test_expiry_restore_only_allows_matching_prealert_within_grace_window(self):
+        fingerprint = encode_m15_prealert_context(self.context)
+        at_expiry = restore_expirable_m15_prealert_context(
+            fingerprint, "PREPARAR_VENTA", now=NOW + timedelta(minutes=10),
+        )
+        self.assertIsNotNone(at_expiry)
+        self.assertEqual(at_expiry["candle_time"], self.context["candle_time"])
+        stale = restore_expirable_m15_prealert_context(
+            fingerprint, "PREPARAR_VENTA", now=NOW + timedelta(minutes=31),
+        )
+        self.assertIsNone(stale)
+
+    def test_expiry_restore_rejects_non_prealert_or_wrong_side(self):
+        fingerprint = encode_m15_prealert_context(self.context)
+        self.assertIsNone(restore_expirable_m15_prealert_context(
+            fingerprint, "PREALERTA_EXPIRADA", now=NOW + timedelta(minutes=10),
+        ))
+        self.assertIsNone(restore_expirable_m15_prealert_context(
+            fingerprint, "PREPARAR_COMPRA", now=NOW + timedelta(minutes=10),
+        ))
 
 
 if __name__ == "__main__":

@@ -30,6 +30,7 @@ from signal_lifecycle import (
     build_m15_prealert_context,
     encode_m15_prealert_context,
     restore_m15_prealert_context,
+    restore_expirable_m15_prealert_context,
     evaluate_m15_confirmation,
     prealert_entry_not_crossed,
     prealert_invalidation_reason,
@@ -3421,7 +3422,19 @@ def push_scan():
                                 age_minutes = (
                                     datetime.now(timezone.utc) - candle_close
                                 ).total_seconds() / 60.0
-                                if age_minutes > 10 and raw_side in ("BUY", "SELL"): 
+                                # A terminal alert must point to the exact persisted prealert.
+                                # Allow only a short 10-minute grace after expiry so a delayed
+                                # scan can report it; never expire an old prealert resurrected
+                                # after the cron was paused or after a later candle appeared.
+                                expirable_context = restore_expirable_m15_prealert_context(
+                                    saved_row.get("fingerprint") if saved_row else None,
+                                    saved_row.get("direction") if saved_row else None,
+                                    min_age_minutes=10,
+                                    max_age_minutes=20,
+                                )
+                                if expirable_context and raw_side in ("BUY", "SELL"):
+                                    saved_active_context = expirable_context
+                                    candle_time = str(expirable_context["candle_time"])
                                     direction = "PREALERTA_EXPIRADA"
                                     terminal_prealert_reason = "La prealerta M15 cumplió 10 minutos sin confirmación M5."
                                 elif (
